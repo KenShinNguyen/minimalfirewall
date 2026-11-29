@@ -499,7 +499,7 @@ namespace MinimalFirewall
             {
                 activityLogger.LogDebug("Toggle Lockdown aborted: the current firewall policy could not be read.");
                 ShowLockdownMessage(
-                    "The current Windows Firewall policy could not be read, so Lockdown was not changed.\\n\\n" +
+                    "The current Windows Firewall policy could not be read, so Lockdown was not changed.\n\n" +
                     "Check that the Windows Firewall service is running and that Minimal Firewall is running as Administrator.",
                     "Firewall State Unknown");
                 return;
@@ -520,7 +520,7 @@ namespace MinimalFirewall
             {
                 activityLogger.LogException("PrepareLockdownPrerequisites", ex);
                 ShowLockdownMessage(
-                    "The system firewall rules could not be prepared, so Lockdown was not changed.\\n\\n" +
+                    "The system firewall rules could not be prepared, so Lockdown was not changed.\n\n" +
                     (string.IsNullOrWhiteSpace(ex.Message) ? "Check the Windows Firewall service and run Minimal Firewall as Administrator." : ex.Message),
                     "Lockdown Error");
                 return;
@@ -537,7 +537,7 @@ namespace MinimalFirewall
                     activityLogger.LogException("EnableLockdownAuditPolicy", ex);
                     TryRestoreLockdownAuditPolicy();
                     ShowLockdownMessage(
-                        "Windows Security Auditing could not be enabled, so Lockdown was not changed.\\n\\n" +
+                        "Windows Security Auditing could not be enabled, so Lockdown was not changed.\n\n" +
                         (string.IsNullOrWhiteSpace(ex.Message) ? "Check the audit policy permissions and any active Group Policy." : ex.Message),
                         "Lockdown Mode Failed");
                     return;
@@ -547,11 +547,11 @@ namespace MinimalFirewall
             if (newLockdownState && !VerifyLockdownAuditPolicy())
             {
                 ShowLockdownMessage(
-                    "Failed to verify that Windows Security Auditing was enabled.\\n\\n" +
-                    "The Lockdown dashboard will not be able to detect blocked connections.\\n\\n" +
-                    "Potential Causes:\\n" +
-                    "1. A local or domain Group Policy is preventing this change.\\n" +
-                    "2. Other security software is blocking this action.\\n\\n" +
+                    "Failed to verify that Windows Security Auditing was enabled.\n\n" +
+                    "The Lockdown dashboard will not be able to detect blocked connections.\n\n" +
+                    "Potential Causes:\n" +
+                    "1. A local or domain Group Policy is preventing this change.\n" +
+                    "2. Other security software is blocking this action.\n\n" +
                     "The firewall's default policy will be set back to 'Allow' for safety.",
                     "Lockdown Mode Failed");
 
@@ -566,12 +566,12 @@ namespace MinimalFirewall
                     activityLogger.LogDebug(
                         string.IsNullOrWhiteSpace(rollbackSummary)
                             ? "Failed to revert outbound policy to Allow after audit failure."
-                            : $"Failed to revert outbound policy to Allow after audit failure.\\n{rollbackSummary}");
+                            : $"Failed to revert outbound policy to Allow after audit failure.\n{rollbackSummary}");
 
                     ShowLockdownMessage(
                         string.IsNullOrWhiteSpace(rollbackSummary)
                             ? "The firewall policy could not be set back to 'Allow'."
-                            : "The firewall policy could not be set back to 'Allow'.\\n\\n" + rollbackSummary,
+                            : "The firewall policy could not be set back to 'Allow'.\n\n" + rollbackSummary,
                         "Firewall Policy Error");
                 }
 
@@ -599,11 +599,11 @@ namespace MinimalFirewall
                 activityLogger.LogDebug(
                     string.IsNullOrWhiteSpace(applySummary)
                         ? "Failed to change default outbound policy."
-                        : $"Failed to change default outbound policy.\\n{applySummary}");
+                        : $"Failed to change default outbound policy.\n{applySummary}");
 
                 string message = applyResult?.RollbackIncomplete == true
-                    ? "The default outbound policy could not be changed, and restoring the previous policy did not fully succeed.\\n\\n"
-                    : "The default outbound policy was not changed.\\n\\n";
+                    ? "The default outbound policy could not be changed, and restoring the previous policy did not fully succeed.\n\n"
+                    : "The default outbound policy was not changed.\n\n";
 
                 ShowLockdownMessage(
                     message + (string.IsNullOrWhiteSpace(applySummary)
