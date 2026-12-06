@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -24,19 +25,61 @@ namespace MinimalFirewall
         public TimeSpan TemporaryDuration { get; private set; }
         public bool TrustPublisher { get; private set; } = false;
 
+        // Every alert carries the app name and icon so users can tell it apart from a look-alike window.
+        private const string AppTitlePrefix = "Minimal Firewall - ";
+        private static readonly Icon? AppIcon = LoadAppIcon();
+        private ContextMenuStrip? _ignoreMenu;
+
 
         // Settings file > window position
         private readonly string _layoutSettingsPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "notifier_layout.json");
+        private bool _fittingLayout;
+        private bool _grewToDetails;
+        private bool _isDarkMode;
+        private System.Windows.Forms.Timer? _allowDelayTimer;
+
+        private static Icon? LoadAppIcon()
+        {
+            try
+            {
+                using var stream = Assembly.GetExecutingAssembly()
+                    .GetManifestResourceStream("MinimalFirewall.logo.ico");
+                return stream == null ? null : new Icon(stream);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[WARN] Failed to load the alert icon: {ex.Message}");
+                return null;
+            }
+        }
+
+        private void ApplyAppIdentity()
+        {
+            ShowIcon = AppIcon != null;
+            if (AppIcon != null)
+            {
+                Icon = AppIcon;
+            }
+        }
 
         private void ApplyThemeStyles(bool isDarkMode)
         {
+            _isDarkMode = isDarkMode;
             Theme.Colors = Theme.GetSystemColors(isDarkMode ? 0 : 1);
             Theme.ApplyTitleBarTheme(this.Handle, isDarkMode ? Theme.DisplayMode.DarkMode : Theme.DisplayMode.ClearMode);
             this.BackColor = Theme.Colors.Background;
             this.ForeColor = Theme.Colors.TextInactive;
+            MainForm.RefreshAllThemedControls(this);
 
-            pathLabel.BackColor = Theme.Colors.PathLabelBackground;
-            pathLabel.ForeColor = Theme.Colors.TextActive;
+            subtitleLabel.ForeColor = Theme.Colors.TextInactive;
+            foreach (var link in new[] { searchOnlineButton, copyDetailsButton, createWildcardButton })
+            {
+                link.LinkColor = link.ActiveLinkColor = link.VisitedLinkColor = Theme.Colors.LinkText;
+            }
+            foreach (Control cell in detailsGrid.Controls)
+            {
+                if (detailsGrid.GetColumn(cell) == 0) cell.ForeColor = Theme.Colors.TextInactive;
+            }
 
             allowButton.BackColor = Theme.Colors.Success;
             blockButton.BackColor = Theme.Colors.Danger;
@@ -59,16 +102,17 @@ namespace MinimalFirewall
             ApplyThemeStyles(isDarkMode);
 
             string appName = string.IsNullOrEmpty(rule.ApplicationName) ? rule.Name : Path.GetFileName(rule.ApplicationName);
+            appNameLabel.Text = appName;
             Text = AppTitlePrefix + "New Firewall Rule Detected";
             string actionText = rule.Rule.Status.Equals("Allow", StringComparison.OrdinalIgnoreCase) ? "allow" : "block";
             infoLabel.Text = $"An application just created a firewall rule to {actionText} traffic:";
-            pathLabel.Text = string.IsNullOrEmpty(rule.ApplicationName) ? $"Rule Name: {rule.Name}" : rule.ApplicationName;
-            pathLabel.WordWrap = false;
+            ShowDetails(string.IsNullOrEmpty(rule.ApplicationName) ? [("Rule name", rule.Name)] : [("Path", rule.ApplicationName)]);
 
             AcceptButton = ignoreButton;
 
             tempAllowButton?.Visible = false;
             createWildcardButton?.Visible = false;
+            searchOnlineButton?.Visible = false;
             trustPublisherCheckBox?.Visible = false;
         }
 
@@ -82,16 +126,85 @@ namespace MinimalFirewall
 
             string appName = string.IsNullOrEmpty(pending.ServiceName) ? pending.FileName : $"{pending.FileName} ({pending.ServiceName})";
             Text = AppTitlePrefix + "Connection Blocked";
+            // Connection alerts only exist in lockdown, where the tray icon blinks while one is pending.
+            trayHintLabel.Text = "Genuine alerts make the Minimal Firewall tray icon blink.";
+            trayHintLabel.Visible = true;
             infoLabel.Text = $"Blocked a {pending.Direction} connection for:";
             appNameLabel.Text = appName;
-            pathLabel.Text = pending.AppPath;
-            pathLabel.WordWrap = false;
+            var details = BuildConnectionDetails(pending);
+            string? Take(string label)
+            {
+                int i = details.FindIndex(d => d.Label == label);
+                if (i < 0) return null;
+                string value = details[i].Value;
+                details.RemoveAt(i);
+                return value;
+            }
+            string subtitle = string.Join($" {(char)0x00B7} ", new[] { Take("Description"), Take("Company") }.Where(s => s != null));
+            subtitleLabel.Text = subtitle;
+            subtitleLabel.Visible = subtitle.Length > 0;
+            ShowDetails(details);
 
             AcceptButton = ignoreButton;
 
             SetupTempAllowMenu();
             SetupAllowMenu();
             SetupIgnoreMenu();
+        }
+
+        private void ShowDetails(System.Collections.Generic.IEnumerable<(string Label, string Value)> details)
+        {
+            detailsGrid.SuspendLayout();
+            foreach (var (label, value) in details)
+            {
+                detailsGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                detailsGrid.Controls.Add(new DarkModeForms.ThemedLabel { Text = label, AutoSize = true, UseMnemonic = false, Margin = new Padding(0, 0, 12, 6) });
+                // Zero-width spaces after separators let long paths wrap instead of being cut off.
+                detailsGrid.Controls.Add(new DarkModeForms.ThemedLabel { Text = value.Replace("\\", "\\" + (char)0x200B), AutoSize = true, UseMnemonic = false,
+                    Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 0, 0, 6) });
+            }
+            detailsGrid.ResumeLayout();
+        }
+
+        // Describes what the executable is and what it is trying to reach, so the user can decide.
+        public static System.Collections.Generic.List<(string Label, string Value)> BuildConnectionDetails(PendingConnectionViewModel pending)
+        {
+            var lines = new System.Collections.Generic.List<(string Label, string Value)> { ("Path", pending.AppPath) };
+            void Add(string label, string? value)
+            {
+                if (!string.IsNullOrWhiteSpace(value)) lines.Add((label, value.Trim()));
+            }
+
+            try
+            {
+                if (File.Exists(pending.AppPath))
+                {
+                    var info = FileVersionInfo.GetVersionInfo(pending.AppPath);
+                    Add("Description", info.FileDescription);
+                    Add("Product", string.Join(" ", new[] { info.ProductName, info.ProductVersion }.Where(s => !string.IsNullOrWhiteSpace(s))));
+                    Add("Company", info.CompanyName);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[WARN] NotifierForm could not read version info: {ex.Message}");
+            }
+
+            Add("Service", pending.ServiceName);
+            Add("Remote", string.IsNullOrEmpty(pending.RemoteAddress) ? null
+                : $"{pending.RemoteAddress}{(string.IsNullOrEmpty(pending.RemotePort) ? "" : ":" + pending.RemotePort)} {pending.ProtocolDisplay}");
+            Add("Parent", string.IsNullOrEmpty(pending.ParentProcessName) ? pending.ParentProcessId
+                : $"{pending.ParentProcessName} (PID {pending.ParentProcessId})");
+            Add("User", pending.ProcessOwner);
+            Add("Command", pending.CommandLine);
+            return lines;
+        }
+
+        // The app name heading follows the form font so it scales with large-font settings.
+        protected override void OnFontChanged(EventArgs e)
+        {
+            base.OnFontChanged(e);
+            appNameLabel?.Font = new Font(Font.FontFamily, Font.SizeInPoints * 1.3f, FontStyle.Bold);
         }
 
         // Restore window position
@@ -145,42 +258,80 @@ namespace MinimalFirewall
             {
                 Debug.WriteLine($"[WARN] NotifierForm.OnLoad failed to restore layout: {ex.Message}");
             }
+            FitToWorkingArea();
         }
 
-        // Upstream PR #197: the popup appears on top of whatever the user is doing; a click or key press
-        // aimed at another window must not land on Allow. Keep the allowing buttons disabled briefly.
-        internal const int AllowDelayMs = 900;
+        private void FitToWorkingArea()
+        {
+            if (!IsHandleCreated || _notificationLayout == null || _fittingLayout) return;
+            _fittingLayout = true;
+            try
+            {
+                var working = Screen.FromRectangle(Bounds).WorkingArea;
+                int maximumWidth = working.Width - 32;
+                int maximumHeight = working.Height - 32;
+                int frameHeight = Height - ClientSize.Height;
+                int minimumWidth = Math.Min(maximumWidth, Math.Max((int)(360 * DeviceDpi / 96f), Font.Height * 22));
+                MinimumSize = new Size(minimumWidth, Math.Min(MinimumSize.Height, maximumHeight));
+                Width = Math.Clamp(Width, minimumWidth, maximumWidth);
+                int contentHeight = _notificationLayout.Padding.Vertical + Font.Height * 3 + detailsPanel.Margin.Vertical
+                    + _notificationLayout.Controls.Cast<Control>().Where(c => c.Visible && c != detailsPanel)
+                    // Preferred height, not current height: a squeezed row would otherwise lower the minimum further.
+                    .Sum(c => c.GetPreferredSize(new Size(_notificationLayout.DisplayRectangle.Width - c.Margin.Horizontal, 0)).Height + c.Margin.Vertical);
+                int minimumHeight = Math.Min(maximumHeight, contentHeight + frameHeight);
+                MinimumSize = new Size(minimumWidth, minimumHeight);
+                Height = Math.Clamp(Height, minimumHeight, maximumHeight);
+                if (!_grewToDetails)
+                {
+                    // Once, open tall enough to show every detail row without a scroll bar.
+                    _grewToDetails = true;
+                    int detailsHeight = detailsGrid.GetPreferredSize(new Size(detailsPanel.ClientSize.Width, 0)).Height;
+                    Height = Math.Clamp(Math.Max(Height, minimumHeight - Font.Height * 3 + detailsHeight), minimumHeight, maximumHeight);
+                }
+                Location = new Point(Math.Clamp(Left, working.Left, working.Right - Width),
+                    Math.Clamp(Top, working.Top, working.Bottom - Height));
+            }
+            finally { _fittingLayout = false; }
+        }
+
+        // The popup appears on top of whatever the user is doing; a click or key press aimed at another window
+        // must not land on Allow. Keep the allowing buttons disabled briefly after the popup appears.
+        private const int AllowDelayMs = 900;
 
         private void DelayAllowButtons()
         {
-            Button[] allowing = [allowButton, tempAllowButton];
-            foreach (var button in allowing)
-            {
-                button.Enabled = false;
-            }
+            allowButton.Enabled = false;
+            tempAllowButton.Enabled = false;
 
-            var timer = new System.Windows.Forms.Timer { Interval = AllowDelayMs };
-            timer.Tick += (_, _) =>
+            _allowDelayTimer?.Dispose();
+            _allowDelayTimer = new System.Windows.Forms.Timer
             {
-                timer.Stop();
-                timer.Dispose();
-                if (IsDisposed)
+                Interval = AllowDelayMs
+            };
+
+            _allowDelayTimer.Tick += (_, _) =>
+            {
+                _allowDelayTimer?.Stop();
+                _allowDelayTimer?.Dispose();
+                _allowDelayTimer = null;
+
+                if (Disposing || IsDisposed)
                 {
                     return;
                 }
 
-                foreach (var button in allowing)
-                {
-                    button.Enabled = true;
-                }
+                allowButton.Enabled = true;
+                tempAllowButton.Enabled = true;
             };
-            timer.Start();
+
+            _allowDelayTimer.Start();
         }
 
         protected override async void OnShown(EventArgs e)
         {
             base.OnShown(e);
             DelayAllowButtons();
+            ApplyThemeStyles(_isDarkMode);
             try
             {
                 if (PendingConnection == null)
@@ -188,22 +339,17 @@ namespace MinimalFirewall
                     return;
                 }
 
-                PublisherSignerIdentity? signerIdentity = await Task.Run(() =>
-                {
-                    SignatureValidationService.TryGetTrustedSignerIdentity(
-                        PendingConnection.AppPath,
-                        out PublisherSignerIdentity? identity);
-                    return identity;
-                });
+                string? publisherName = null;
+                bool hasInfo = await Task.Run(() => SignatureValidationService.IsSignatureTrusted(PendingConnection.AppPath, out publisherName));
+                if (IsDisposed) return;
 
-                if (signerIdentity != null)
+                if (hasInfo && !string.IsNullOrEmpty(publisherName))
                 {
-                    string publisherName = signerIdentity.DisplayName;
                     if (publisherName.Length > 30)
                     {
                         publisherName = string.Concat(publisherName.AsSpan(0, 30), "...");
                     }
-                    trustPublisherCheckBox.Text = $"Trust signer: {publisherName}";
+                    trustPublisherCheckBox.Text = $"Trust: {publisherName}";
                     trustPublisherCheckBox.Visible = true;
                 }
                 else
@@ -221,6 +367,10 @@ namespace MinimalFirewall
         // Window Closing: Save position
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            _allowDelayTimer?.Stop();
+            _allowDelayTimer?.Dispose();
+            _allowDelayTimer = null;
+
             try
             {
                 if (WindowState == FormWindowState.Normal)
@@ -234,7 +384,7 @@ namespace MinimalFirewall
                     };
 
                     string json = JsonSerializer.Serialize(settings);
-                    FileUtility.WriteAllTextAtomic(_layoutSettingsPath, json);
+                    File.WriteAllText(_layoutSettingsPath, json);
                 }
             }
             catch (Exception ex)
@@ -255,18 +405,23 @@ namespace MinimalFirewall
             tempAllowContextMenu.Items.Add("For 8 hours").Click += (s, e) => SetTemporaryAllow(TimeSpan.FromHours(8));
         }
 
-        // Upstream PR #192: every alert carries the app name and icon so users can tell it apart
-        // from a look-alike window.
-        internal const string AppTitlePrefix = "Minimal Firewall - ";
-        private static readonly Lazy<Icon?> _appIcon = new(() => Environment.ProcessPath is string path ? Icon.ExtractAssociatedIcon(path) : null);
-
-        private void ApplyAppIdentity()
+        // Connection popups only: ignore for a chosen time instead of the default 2 minutes.
+        // The snooze stays in memory, so "until restart" ends when Minimal Firewall exits.
+        private void SetupIgnoreMenu()
         {
-            ShowIcon = true;
-            if (_appIcon.Value is Icon icon)
-            {
-                Icon = icon;
-            }
+            _ignoreMenu = new ContextMenuStrip(components);
+            _ignoreMenu.Items.Add("For 2 minutes").Click += (_, _) => SetIgnore(TimeSpan.FromMinutes(2));
+            _ignoreMenu.Items.Add("For 1 hour").Click += (_, _) => SetIgnore(TimeSpan.FromHours(1));
+            _ignoreMenu.Items.Add("For 8 hours").Click += (_, _) => SetIgnore(TimeSpan.FromHours(8));
+            _ignoreMenu.Items.Add("Until Minimal Firewall restarts").Click += (_, _) => SetIgnore(TimeSpan.MaxValue);
+        }
+
+        private void SetIgnore(TimeSpan duration)
+        {
+            Result = NotifierResult.Ignore;
+            TemporaryDuration = duration;
+            DialogResult = DialogResult.Cancel;
+            Close();
         }
 
         private void SetTemporaryAllow(TimeSpan duration)
@@ -282,7 +437,7 @@ namespace MinimalFirewall
             CloseWithAllow(NotifierResult.Allow);
         }
 
-        // Upstream PR #190: a right-click menu on Allow, so the option needs no extra space in the popup.
+        // Right-click menu on Allow, so the option needs no extra space in the popup layout.
         private void SetupAllowMenu()
         {
             var allowMenu = new ContextMenuStrip(components);
@@ -294,14 +449,12 @@ namespace MinimalFirewall
         private void CloseWithAllow(NotifierResult result)
         {
             Result = result;
-            TrustPublisher = ShouldTrustPublisher(
-                result,
-                trustPublisherCheckBox.Visible && trustPublisherCheckBox.Checked);
+            // Trusting the publisher allows its apps everywhere, which would defeat a local-network-only rule.
+            TrustPublisher = ShouldTrustPublisher(result, trustPublisherCheckBox.Visible && trustPublisherCheckBox.Checked);
             DialogResult = DialogResult.OK;
             Close();
         }
 
-        // Trusting the publisher allows its apps everywhere, which would defeat a local-network-only rule.
         internal static bool ShouldTrustPublisher(NotifierResult result, bool trustPublisherChecked)
             => result == NotifierResult.Allow && trustPublisherChecked;
 
@@ -309,27 +462,6 @@ namespace MinimalFirewall
         {
             Result = NotifierResult.Block;
             DialogResult = DialogResult.OK;
-            Close();
-        }
-
-        // Upstream PR #206 (connection popups only): ignore for a chosen time instead of the default.
-        // The snooze stays in memory, so "until restart" ends when Minimal Firewall exits.
-        private ContextMenuStrip? _ignoreMenu;
-
-        private void SetupIgnoreMenu()
-        {
-            _ignoreMenu = new ContextMenuStrip(components);
-            _ignoreMenu.Items.Add("For 2 minutes").Click += (s, e) => SetIgnore(TimeSpan.FromMinutes(2));
-            _ignoreMenu.Items.Add("For 1 hour").Click += (s, e) => SetIgnore(TimeSpan.FromHours(1));
-            _ignoreMenu.Items.Add("For 8 hours").Click += (s, e) => SetIgnore(TimeSpan.FromHours(8));
-            _ignoreMenu.Items.Add("Until Minimal Firewall restarts").Click += (s, e) => SetIgnore(TimeSpan.FromDays(3650));
-        }
-
-        private void SetIgnore(TimeSpan duration)
-        {
-            Result = NotifierResult.Ignore;
-            TemporaryDuration = duration;
-            DialogResult = DialogResult.Cancel;
             Close();
         }
 
@@ -356,6 +488,46 @@ namespace MinimalFirewall
             Result = NotifierResult.CreateWildcard;
             DialogResult = DialogResult.OK;
             Close();
+        }
+
+        // Web search on the file name plus its publisher explains what the program does better than local metadata.
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public string SearchEngine { get; set; } = "Google";
+
+        public static string BuildSearchUrl(string appPath, string engine)
+        {
+            string prefix = engine switch
+            {
+                "Bing" => "https://www.bing.com/search?q=",
+                "DuckDuckGo" => "https://duckduckgo.com/?q=",
+                _ => "https://www.google.com/search?q="
+            };
+            string query = $"\"{Path.GetFileName(appPath)}\"";
+            try
+            {
+                if (File.Exists(appPath) && FileVersionInfo.GetVersionInfo(appPath).CompanyName is string company && !string.IsNullOrWhiteSpace(company))
+                {
+                    query += " " + company.Trim();
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[WARN] NotifierForm could not read company name: {ex.Message}");
+            }
+            return prefix + Uri.EscapeDataString(query);
+        }
+
+        private void SearchOnlineButton_Click(object? sender, EventArgs e)
+        {
+            if (PendingConnection == null) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo(BuildSearchUrl(PendingConnection.AppPath, SearchEngine)) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[WARN] NotifierForm.SearchOnlineButton_Click failed: {ex.Message}");
+            }
         }
 
         private async void CopyDetailsButton_Click(object sender, EventArgs e)
@@ -413,13 +585,13 @@ namespace MinimalFirewall
                     }
                 }
 
-                copyDetailsButton.Text = "✓";
+                copyDetailsButton.Text = "Copied";
 
                 await Task.Delay(2000);
 
                 if (!IsDisposed && IsHandleCreated)
                 {
-                    copyDetailsButton.Text = "📋";
+                    copyDetailsButton.Text = "Copy details";
                 }
             }
             catch (Exception ex)
