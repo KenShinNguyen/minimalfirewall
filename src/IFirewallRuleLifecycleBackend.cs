@@ -35,4 +35,12 @@ public interface IFirewallRuleLifecycleBackend
     FirewallRuleLifecycleOperationResult EnableByName(string ruleName);
     FirewallRuleLifecycleOperationResult DisableByName(string ruleName);
     FirewallRuleLifecycleOperationResult DeleteConflictingServiceRules(string serviceName, Actions newAction, Directions newDirection);
+
+    /// <summary>
+    /// Deletes exactly the live rules whose snapshots equal the given snapshots, one live rule per
+    /// requested snapshot, even when other rules share their names. If the live rules no longer
+    /// match the request, nothing is deleted and the result is a failure.
+    /// </summary>
+    FirewallRuleLifecycleOperationResult DeleteExactRules(IReadOnlyList<FirewallRuleSnapshot> snapshots) =>
+        FirewallRuleLifecycleOperationResult.Failure("Exact rule deletion is not supported by this backend.");
 }

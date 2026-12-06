@@ -40,6 +40,15 @@ namespace MinimalFirewall
 
         public TrafficMonitorViewModel TrafficMonitorViewModel { get; }
         public ObservableCollection<PendingConnectionViewModel> PendingConnections { get; } = [];
+
+        /// <summary>Upper bound on <see cref="ReportedBlockedAttempts"/>; the oldest entries are dropped first.</summary>
+        internal const int MaxReportedBlockedAttempts = 500;
+
+        /// <summary>
+        /// Session history of blocked attempts, one entry per distinct application, direction,
+        /// protocol, service and remote endpoint, kept even after the pending item is handled.
+        /// </summary>
+        public ObservableCollection<PendingConnectionViewModel> ReportedBlockedAttempts { get; } = [];
         public List<AggregatedRuleViewModel> AllAggregatedRules { get; private set; } = [];
         public SortableBindingList<AggregatedRuleViewModel> VirtualRulesData { get; private set; } = new([]);
         public List<FirewallRuleChange> SystemChanges { get; private set; } = [];
@@ -958,10 +967,37 @@ namespace MinimalFirewall
             }
         }
 
+        internal void RecordBlockedAttempt(PendingConnectionViewModel pending)
+        {
+            static bool Same(string? left, string? right) =>
+                string.Equals(left ?? string.Empty, right ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+            bool alreadyReported = ReportedBlockedAttempts.Any(attempt =>
+                Same(attempt.Protocol, pending.Protocol) &&
+                Same(attempt.ServiceName, pending.ServiceName) &&
+                Same(attempt.AppPath, pending.AppPath) &&
+                Same(attempt.Direction, pending.Direction) &&
+                Same(attempt.RemoteAddress, pending.RemoteAddress) &&
+                Same(attempt.RemotePort, pending.RemotePort));
+            if (alreadyReported)
+            {
+                return;
+            }
+
+            while (ReportedBlockedAttempts.Count >= MaxReportedBlockedAttempts)
+            {
+                ReportedBlockedAttempts.RemoveAt(0);
+            }
+
+            ReportedBlockedAttempts.Add(pending);
+        }
+
         private void OnPendingConnectionDetected(PendingConnectionViewModel pending)
         {
             void processDetection()
             {
+                RecordBlockedAttempt(pending);
+
                 bool alreadyPending = PendingConnections.Any(p => p.AppPath.Equals(pending.AppPath, StringComparison.OrdinalIgnoreCase) && p.Direction.Equals(pending.Direction, StringComparison.OrdinalIgnoreCase));
                 if (alreadyPending)
                 {
