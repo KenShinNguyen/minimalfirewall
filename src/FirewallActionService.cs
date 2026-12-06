@@ -179,7 +179,7 @@ namespace MinimalFirewall
             }
         }
 
-        public void ApplyApplicationRuleChange(List<string> appPaths, string action, string? wildcardSourcePath = null, string? autoAllowedPublisher = null)
+        public void ApplyApplicationRuleChange(List<string> appPaths, string action, string? wildcardSourcePath = null, string? autoAllowedPublisher = null, string remoteAddresses = AnyRemoteAddress)
         {
             if (appPaths == null) return;
 
@@ -273,7 +273,7 @@ namespace MinimalFirewall
                     {
                         description = "";
                     }
-                    CreateApplicationRule(baseName, appPath, dir, act, ProtocolTypes.Any.Value, description);
+                    CreateApplicationRule(baseName, appPath, dir, act, ProtocolTypes.Any.Value, description, remoteAddresses);
                 }
 
                 ApplyRuleAction(appName, action, createRule);
@@ -298,7 +298,7 @@ namespace MinimalFirewall
             }
         }
 
-        public void ApplyServiceRuleChange(string serviceName, string action, string? appPath = null)
+        public void ApplyServiceRuleChange(string serviceName, string action, string? appPath = null, string remoteAddresses = AnyRemoteAddress)
         {
             if (string.IsNullOrEmpty(serviceName))
             {
@@ -323,7 +323,7 @@ namespace MinimalFirewall
             ProcessTcpAndUdpRules(parsedDirection, (dir, proto, suffix) =>
             {
                 string dirStr = dir == Directions.Incoming ? "In" : "Out";
-                CreateServiceRule($"{serviceName} - {dirStr}{suffix}", serviceName, dir, parsedAction, proto, appPath);
+                CreateServiceRule($"{serviceName} - {dirStr}{suffix}", serviceName, dir, parsedAction, proto, appPath, remoteAddresses);
             });
 
             activityLogger.LogChange("Service Rule Changed", action + " for " + serviceName);
@@ -843,6 +843,8 @@ namespace MinimalFirewall
             activityLogger.LogDebug($"Processing Pending Connection for '{pending.AppPath}'. Decision: {decision}, Duration: {duration}, Trust Publisher: {trustPublisher}");
             var shortSnoozeDuration = TimeSpan.FromSeconds(10);
             var longSnoozeDuration = TimeSpan.FromMinutes(2);
+            // Never widen a local-network-only decision by trusting the publisher everywhere.
+            trustPublisher &= AllowsPublisherTrust(decision);
             if (trustPublisher &&
                 SignatureValidationService.TryGetTrustedSignerIdentity(pending.AppPath, out var signerIdentity)
                 && signerIdentity != null)
@@ -864,20 +866,22 @@ namespace MinimalFirewall
             switch (decision)
             {
                 case "Allow":
+                case LocalNetworkAllowDecision:
                 case "Block":
                     eventListenerService.SnoozeNotificationsForApp(pending.AppPath, shortSnoozeDuration);
-                    string action = (decision == "Allow" ? "Allow" : "Block") + " (" + pending.Direction + ")";
+                    string action = (decision == "Block" ? "Block" : "Allow") + " (" + pending.Direction + ")";
+                    string remoteAddresses = RemoteAddressesForDecision(decision);
                     if (!string.IsNullOrEmpty(pending.ServiceName))
                     {
                         var serviceNames = pending.ServiceName.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
                         foreach (var serviceName in serviceNames)
                         {
-                            ApplyServiceRuleChange(serviceName, action, pending.AppPath);
+                            ApplyServiceRuleChange(serviceName, action, pending.AppPath, remoteAddresses);
                         }
                     }
                     else if (!string.IsNullOrEmpty(pending.AppPath))
                     {
-                        ApplyApplicationRuleChange([pending.AppPath], action);
+                        ApplyApplicationRuleChange([pending.AppPath], action, remoteAddresses: remoteAddresses);
                     }
                     break;
                 case "TemporaryAllow":
@@ -1210,7 +1214,20 @@ namespace MinimalFirewall
             }
         }
 
-        private void BuildAndCreateRule(string name, string description, string grouping, Directions direction, Actions action, int protocol, string appPath, string serviceName, RuleType ruleType)
+        // Upstream PR #190: "Allow Local Network Only" from the connection popup.
+        // LocalSubnet is the Windows Firewall keyword for the addresses of the connected subnets.
+        internal const string LocalNetworkAllowDecision = "AllowLocalNetwork";
+        internal const string LocalSubnetRemoteAddress = "LocalSubnet";
+        private const string AnyRemoteAddress = "*";
+
+        internal static string RemoteAddressesForDecision(string? decision)
+            => decision == LocalNetworkAllowDecision ? LocalSubnetRemoteAddress : AnyRemoteAddress;
+
+        // Trusting a publisher allows its apps everywhere, which would defeat a local-network-only rule.
+        internal static bool AllowsPublisherTrust(string? decision)
+            => decision != LocalNetworkAllowDecision;
+
+        private void BuildAndCreateRule(string name, string description, string grouping, Directions direction, Actions action, int protocol, string appPath, string serviceName, RuleType ruleType, string remoteAddresses = AnyRemoteAddress)
         {
             // MFW prefix to protect against OS overwrites
             string safeName = (name ?? string.Empty).StartsWith("MFW - ", StringComparison.OrdinalIgnoreCase) ?
@@ -1230,7 +1247,7 @@ namespace MinimalFirewall
                 LocalPorts = "*",
                 RemotePorts = "*",
                 LocalAddresses = "*",
-                RemoteAddresses = "*",
+                RemoteAddresses = string.IsNullOrWhiteSpace(remoteAddresses) ? AnyRemoteAddress : remoteAddresses,
                 Profiles = "All",
                 Type = ruleType,
                 InterfaceTypes = "All",
@@ -1240,18 +1257,18 @@ namespace MinimalFirewall
             CreateSingleAdvancedRule(vm, "All", "");
         }
 
-        private void CreateApplicationRule(string name, string appPath, Directions direction, Actions action, int protocol, string description)
+        private void CreateApplicationRule(string name, string appPath, Directions direction, Actions action, int protocol, string description, string remoteAddresses = AnyRemoteAddress)
         {
             activityLogger.LogDebug($"Creating Application Rule: '{name}' for '{appPath}'");
             string grouping = (!string.IsNullOrEmpty(description) && description.StartsWith(MFWConstants.WildcardDescriptionPrefix, StringComparison.OrdinalIgnoreCase))
                 ? MFWConstants.WildcardRuleGroup : MFWConstants.MainRuleGroup;
-            BuildAndCreateRule(name, description, grouping, direction, action, protocol, appPath, "", RuleType.Program);
+            BuildAndCreateRule(name, description, grouping, direction, action, protocol, appPath, "", RuleType.Program, remoteAddresses);
         }
 
-        private void CreateServiceRule(string name, string serviceName, Directions direction, Actions action, int protocol, string? appPath = null)
+        private void CreateServiceRule(string name, string serviceName, Directions direction, Actions action, int protocol, string? appPath = null, string remoteAddresses = AnyRemoteAddress)
         {
             activityLogger.LogDebug($"Creating Service Rule: '{name}' for service '{serviceName}' with AppPath: '{appPath ?? "null"}'");
-            BuildAndCreateRule(name, "", MFWConstants.MainRuleGroup, direction, action, protocol, appPath!, serviceName, RuleType.Service);
+            BuildAndCreateRule(name, "", MFWConstants.MainRuleGroup, direction, action, protocol, appPath!, serviceName, RuleType.Service, remoteAddresses);
         }
 
         private void CreateUwpRule(string name, string packageFamilyName, Directions direction, Actions action, int protocol)
