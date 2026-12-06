@@ -22,8 +22,9 @@ namespace MinimalFirewall
 
         // WFP Raw Direction Codes (Culture Invariant)
         // 0 is always Inbound, 1 is always Outbound, regardless of Windows Language.
-        private const int FwpDirectionInbound = 0;
-        private const int FwpDirectionOutbound = 1;
+        // FWP_DIRECTION values (fwptypes.h) are culture-invariant: 0 = outbound, 1 = inbound.
+        private const int FwpDirectionOutbound = 0;
+        private const int FwpDirectionInbound = 1;
 
         private const string DirectionInboundCode = "%%14592";
         private const string DirectionOutboundCode = "%%14593";
@@ -289,22 +290,30 @@ namespace MinimalFirewall
                 string rawAppPath = GetValueFromXml(xmlContent, "Application");
                 string layerId = GetValueFromXml(xmlContent, "LayerRTID");
 
-                // Direction extraction using LayerId (bypasses OS language localization issues)
-                if (layerId == "48" || layerId == "50")
-                {
-                    direction = DirectionOutbound;
-                }
-                else if (layerId == "44" || layerId == "46")
-                {
-                    direction = DirectionInbound;
-                }
-                else if (rawDirectionCode.HasValue)
+                // Upstream hardening: prefer the event's explicit Direction field, then the
+                // culture-invariant FWP_DIRECTION value, then the WFP layer.
+                direction = ParseDirection(GetValueFromXml(xmlContent, "Direction"));
+
+                if (direction is not (DirectionInbound or DirectionOutbound) && rawDirectionCode.HasValue)
                 {
                     direction = ParseDirectionFromCode(rawDirectionCode.Value);
                 }
-                else
+
+                if (direction is not (DirectionInbound or DirectionOutbound))
                 {
-                    direction = ParseDirection(GetValueFromXml(xmlContent, "Direction"));
+                    direction = layerId switch
+                    {
+                        "44" or "46" => DirectionInbound,
+                        "48" or "50" => DirectionOutbound,
+                        _ => "Unknown"
+                    };
+                }
+
+                // A popup for an unknown direction would create a rule for the wrong direction.
+                if (direction is not (DirectionInbound or DirectionOutbound))
+                {
+                    Debug.WriteLine($"[EventListener] Suppressed 5157 event: direction unknown (layer '{layerId}').");
+                    return;
                 }
 
                 string sourceAddress = GetValueFromXml(xmlContent, "SourceAddress");

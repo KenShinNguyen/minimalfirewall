@@ -138,19 +138,39 @@ namespace MinimalFirewall
         /// <summary>
         /// Removes any active "allow all outbound" rule. It disables Lockdown for every program, so it
         /// must not outlive the app: call on exit; startup also removes one left by a crash.
+        /// Upstream hardening: the live firewall is read too, because the tracking file can be missing,
+        /// stale or unwritten after a crash.
         /// </summary>
         public void RemoveTemporaryAllowAllRules()
         {
-            var names = _temporaryRuleManager.GetActiveRules().Keys
+            List<string> liveNames = [];
+            var query = _ruleQueryBackend.GetAllRuleSnapshots();
+            if (query.Succeeded && query.Value != null)
+            {
+                liveNames = query.Value
+                    .Select(rule => rule.Name)
+                    .Where(name => !string.IsNullOrEmpty(name) &&
+                                   name.StartsWith(TemporaryAllowAllRulePrefix, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+            }
+            else
+            {
+                LogQueryFailure(query, "RemoveTemporaryAllowAllRules could not read the firewall rules.");
+            }
+
+            var trackedNames = _temporaryRuleManager.GetActiveRules().Keys
                 .Concat(_temporaryRuleManager.GetExpiredRules().Keys)
-                .Where(name => name.StartsWith(TemporaryAllowAllRulePrefix, StringComparison.Ordinal))
-                .Distinct(StringComparer.Ordinal)
+                .Where(name => name.StartsWith(TemporaryAllowAllRulePrefix, StringComparison.OrdinalIgnoreCase));
+
+            var names = liveNames.Concat(trackedNames)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (names.Count == 0)
             {
                 return;
             }
 
+            // Keep the tracking records when deletion fails, so a later startup can retry.
             var result = _ruleLifecycleBackend.DeleteByName(names);
             if (!result.Succeeded)
             {
@@ -170,29 +190,66 @@ namespace MinimalFirewall
             activityLogger.LogChange("Temporary Rule Removed", "Allow all outbound traffic ended.");
         }
 
+        private int _allowAllOperationInProgress;
+
         /// <summary>
         /// Upstream PR #189, for installers and updaters: a program-less allow rule lets everything
         /// through the Lockdown default block for <paramref name="duration"/>, then removes itself.
         /// Explicit block rules (including Block All Traffic) still take precedence.
+        /// A new allowance replaces an existing one, and a partial creation is rolled back.
         /// </summary>
         public bool CreateTemporaryAllowAllOutbound(TimeSpan duration)
         {
-            string ruleName = $"{TemporaryAllowAllRulePrefix}{Guid.NewGuid()}";
+            if (duration <= TimeSpan.Zero)
+            {
+                return false;
+            }
+
+            // Repeated tray clicks must not leave overlapping allow-all rules.
+            if (Interlocked.Exchange(ref _allowAllOperationInProgress, 1) != 0)
+            {
+                return false;
+            }
+
+            string ruleName = $"{TemporaryAllowAllRulePrefix}{Guid.NewGuid():N}";
+            bool ruleCreated = false;
             try
             {
+                RemoveTemporaryAllowAllRules();
+
                 BuildAndCreateRule(ruleName, "Temporarily allows all outbound traffic.", MFWConstants.MainRuleGroup,
                     Directions.Outgoing, Actions.Allow, ProtocolTypes.Any.Value, "", "", RuleType.Program);
+                ruleCreated = true;
                 _temporaryRuleManager.Add(ruleName, DateTime.UtcNow.Add(duration));
                 SetupRuleTimer(ruleName, duration);
-                activityLogger.LogChange("Temporary Rule Created", $"Allowed all outbound traffic for {duration.TotalMinutes} minutes.");
+                activityLogger.LogChange("Temporary Rule Created", $"Allowed all outbound traffic for {duration.TotalMinutes:0.##} minutes.");
                 return true;
             }
-            catch (InvalidOperationException ex)
+            catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException)
             {
+                if (ruleCreated)
+                {
+                    var rollback = _ruleLifecycleBackend.DeleteByName([ruleName]);
+                    if (!rollback.Succeeded)
+                    {
+                        LogLifecycleFailure(rollback, $"Rollback of temporary allow-all rule '{ruleName}' failed.");
+                    }
+                }
+
+                _temporaryRuleManager.Remove(ruleName);
+                if (_temporaryRuleTimers.TryRemove(ruleName, out var timer))
+                {
+                    timer.Dispose();
+                }
+
                 activityLogger.LogException("CreateTemporaryAllowAllOutbound", ex);
                 SafeShowMessageBox("Failed to allow all outbound traffic.\nCheck debug_log.txt for details.",
                     "Allow All Outbound", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
+            }
+            finally
+            {
+                Volatile.Write(ref _allowAllOperationInProgress, 0);
             }
         }
 
@@ -757,7 +814,8 @@ namespace MinimalFirewall
             SafeShowMessageBox(text, "Batch Creation Errors", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
-        public void ToggleLockdown()
+        /// <summary>Returns true only when the requested Lockdown state was applied and verified (upstream hardening).</summary>
+        public bool ToggleLockdown()
         {
             if (!FirewallPolicyGuard.TryGetToggleAction(
                     _policyBackend,
@@ -768,7 +826,7 @@ namespace MinimalFirewall
                     "The current Windows Firewall policy could not be read, so Lockdown was not changed.\n\n" +
                     "Check that the Windows Firewall service is running and that Minimal Firewall is running as Administrator.",
                     "Firewall State Unknown");
-                return;
+                return false;
             }
 
             bool newLockdownState = targetAction == FirewallOutboundAction.Block;
@@ -789,7 +847,7 @@ namespace MinimalFirewall
                     "The system firewall rules could not be prepared, so Lockdown was not changed.\n\n" +
                     (string.IsNullOrWhiteSpace(ex.Message) ? "Check the Windows Firewall service and run Minimal Firewall as Administrator." : ex.Message),
                     "Lockdown Error");
-                return;
+                return false;
             }
 
             if (newLockdownState)
@@ -802,11 +860,12 @@ namespace MinimalFirewall
                 {
                     activityLogger.LogException("EnableLockdownAuditPolicy", ex);
                     TryRestoreLockdownAuditPolicy();
+                    TryRevertLockdownPrerequisites(newLockdownState);
                     ShowLockdownMessage(
                         "Windows Security Auditing could not be enabled, so Lockdown was not changed.\n\n" +
                         (string.IsNullOrWhiteSpace(ex.Message) ? "Check the audit policy permissions and any active Group Policy." : ex.Message),
                         "Lockdown Mode Failed");
-                    return;
+                    return false;
                 }
             }
 
@@ -844,6 +903,7 @@ namespace MinimalFirewall
                 if (rollbackSucceeded)
                 {
                     TryRestoreLockdownAuditPolicy();
+                    TryRevertLockdownPrerequisites(newLockdownState);
                 }
                 else
                 {
@@ -851,7 +911,7 @@ namespace MinimalFirewall
                 }
 
                 activityLogger.LogDebug("Lockdown Mode Failed: Could not enable audit policy.");
-                return;
+                return false;
             }
 
             // Tell Secure Profile first, so this change is not mistaken for an outside one.
@@ -882,6 +942,12 @@ namespace MinimalFirewall
                         : applySummary),
                     "Lockdown Error");
 
+                if (applyResult?.RollbackIncomplete != true)
+                {
+                    // The previous policy is back, so put the system rules back to match it.
+                    TryRevertLockdownPrerequisites(newLockdownState);
+                }
+
                 if (newLockdownState && applyResult?.RollbackIncomplete != true)
                 {
                     TryRestoreLockdownAuditPolicy();
@@ -891,10 +957,11 @@ namespace MinimalFirewall
                     activityLogger.LogDebug("Retaining the temporary audit policy because firewall rollback was incomplete.");
                 }
 
-                return;
+                return false;
             }
 
             CompleteLockdownTransition(newLockdownState);
+            return true;
         }
 
         protected virtual void PrepareLockdownPrerequisites(bool enableLockdown)
@@ -905,6 +972,20 @@ namespace MinimalFirewall
             {
                 throw new InvalidOperationException(
                     "One or more system firewall rules could not be prepared for the requested Lockdown state.");
+            }
+        }
+
+        // Upstream hardening: a failed Lockdown toggle must leave the system rules (Crypto, DHCP, WSL)
+        // in the state that matches the policy that is still in force.
+        private void TryRevertLockdownPrerequisites(bool attemptedLockdownState)
+        {
+            try
+            {
+                PrepareLockdownPrerequisites(!attemptedLockdownState);
+            }
+            catch (InvalidOperationException ex)
+            {
+                activityLogger.LogException("Revert Lockdown prerequisites", ex);
             }
         }
 
@@ -1101,8 +1182,13 @@ namespace MinimalFirewall
                 {
                     activityLogger.LogException($"Deleting temporary rule {ruleName}", ex);
                 }
-            }, null, duration, Timeout.InfiniteTimeSpan);
-            _temporaryRuleTimers[ruleName] = timer;
+            }, null, duration < TimeSpan.Zero ? TimeSpan.Zero : duration, Timeout.InfiniteTimeSpan);
+            // Re-arming a rule must not leak the timer it replaces.
+            _temporaryRuleTimers.AddOrUpdate(ruleName, timer, (_, previous) =>
+            {
+                previous.Dispose();
+                return timer;
+            });
         }
 
         private void CreateTemporaryAllowRule(string appPath, string serviceName, string direction, TimeSpan duration)
