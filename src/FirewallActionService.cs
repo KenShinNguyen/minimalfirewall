@@ -98,8 +98,14 @@ namespace MinimalFirewall
                 string.IsNullOrWhiteSpace(result.Error) ? message : $"{message} {result.Error}");
         }
 
+        internal const string TemporaryRulePrefix = "MFW - Temp Allow - ";
+        internal const string TemporaryAllowAllRulePrefix = TemporaryRulePrefix + "All Outbound - ";
+
         public void CleanupTemporaryRulesOnStartup()
         {
+            // An allow-all rule left by a crash belongs to the previous session; never carry it over.
+            RemoveTemporaryAllowAllRules();
+
             var expiredRules = _temporaryRuleManager.GetExpiredRules();
             if (expiredRules.Count != 0)
             {
@@ -117,6 +123,76 @@ namespace MinimalFirewall
                 }
 
                 activityLogger.LogDebug($"Cleaned up {ruleNamesToRemove.Count} expired temporary rules on startup.");
+            }
+
+            // Re-arm rules that outlived a restart; otherwise they stay until the next startup after expiry.
+            foreach (var (ruleName, expiryUtc) in _temporaryRuleManager.GetActiveRules())
+            {
+                if (!_temporaryRuleTimers.ContainsKey(ruleName))
+                {
+                    SetupRuleTimer(ruleName, TimeSpan.FromTicks(Math.Max(0, (expiryUtc - DateTime.UtcNow).Ticks)));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Removes any active "allow all outbound" rule. It disables Lockdown for every program, so it
+        /// must not outlive the app: call on exit; startup also removes one left by a crash.
+        /// </summary>
+        public void RemoveTemporaryAllowAllRules()
+        {
+            var names = _temporaryRuleManager.GetActiveRules().Keys
+                .Concat(_temporaryRuleManager.GetExpiredRules().Keys)
+                .Where(name => name.StartsWith(TemporaryAllowAllRulePrefix, StringComparison.Ordinal))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (names.Count == 0)
+            {
+                return;
+            }
+
+            var result = _ruleLifecycleBackend.DeleteByName(names);
+            if (!result.Succeeded)
+            {
+                LogLifecycleFailure(result, "RemoveTemporaryAllowAllRules failed.");
+                return;
+            }
+
+            foreach (var name in names)
+            {
+                _temporaryRuleManager.Remove(name);
+                if (_temporaryRuleTimers.TryRemove(name, out var timer))
+                {
+                    timer.Dispose();
+                }
+            }
+
+            activityLogger.LogChange("Temporary Rule Removed", "Allow all outbound traffic ended.");
+        }
+
+        /// <summary>
+        /// Upstream PR #189, for installers and updaters: a program-less allow rule lets everything
+        /// through the Lockdown default block for <paramref name="duration"/>, then removes itself.
+        /// Explicit block rules (including Block All Traffic) still take precedence.
+        /// </summary>
+        public bool CreateTemporaryAllowAllOutbound(TimeSpan duration)
+        {
+            string ruleName = $"{TemporaryAllowAllRulePrefix}{Guid.NewGuid()}";
+            try
+            {
+                BuildAndCreateRule(ruleName, "Temporarily allows all outbound traffic.", MFWConstants.MainRuleGroup,
+                    Directions.Outgoing, Actions.Allow, ProtocolTypes.Any.Value, "", "", RuleType.Program);
+                _temporaryRuleManager.Add(ruleName, DateTime.UtcNow.Add(duration));
+                SetupRuleTimer(ruleName, duration);
+                activityLogger.LogChange("Temporary Rule Created", $"Allowed all outbound traffic for {duration.TotalMinutes} minutes.");
+                return true;
+            }
+            catch (InvalidOperationException ex)
+            {
+                activityLogger.LogException("CreateTemporaryAllowAllOutbound", ex);
+                SafeShowMessageBox("Failed to allow all outbound traffic.\nCheck debug_log.txt for details.",
+                    "Allow All Outbound", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
             }
         }
 
@@ -982,8 +1058,9 @@ namespace MinimalFirewall
                     break;
 
                 case "Ignore":
-                    eventListenerService.SnoozeNotificationsForApp(pending.AppPath, longSnoozeDuration);
-                    activityLogger.LogDebug($"Ignored Connection: {pending.Direction} for {pending.AppPath}");
+                    var ignoreDuration = duration > TimeSpan.Zero ? duration : longSnoozeDuration;
+                    eventListenerService.SnoozeNotificationsForApp(pending.AppPath, ignoreDuration);
+                    activityLogger.LogDebug($"Ignored Connection for {ignoreDuration}: {pending.Direction} for {pending.AppPath}");
                     break;
             }
         }
@@ -1597,7 +1674,8 @@ namespace MinimalFirewall
                 .SelectMany(rule => rule.UnderlyingRules ?? [])
                 .OfType<AdvancedRuleViewModel>()
                 // Never export Block All: importing it would silently cut the network.
-                .Where(rule => !IsBlockAllRuleName(rule.Name))
+                .Where(rule => !IsBlockAllRuleName(rule.Name) &&
+                               !rule.Name.StartsWith(TemporaryRulePrefix, StringComparison.OrdinalIgnoreCase))
                 .Select(CloneAdvancedRuleForExport)
                 .ToList();
 
