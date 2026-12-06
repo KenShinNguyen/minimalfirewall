@@ -1792,6 +1792,54 @@ namespace MinimalFirewall
             return orphanedRuleNames;
         }
 
+        /// <summary>
+        /// Deletes the extra copies of Minimal Firewall rules that exist more than once with identical
+        /// settings, keeping one (upstream #222). Returns how many copies were deleted.
+        /// Throws when the rules cannot be read or the result cannot be verified.
+        /// </summary>
+        public int DeleteExactDuplicateRules()
+        {
+            var query = _ruleQueryBackend.GetAllRuleSnapshots();
+            if (!query.Succeeded || query.Value is null)
+            {
+                throw new InvalidOperationException(query.Error ?? "The firewall rules could not be read.");
+            }
+
+            var extraCopies = DuplicateRuleCleanup.FindExtraCopies(query.Value);
+            if (extraCopies.Count == 0)
+            {
+                return 0;
+            }
+
+            // Deletes exactly these copies, even though they share their names with the kept rule.
+            var result = _ruleLifecycleBackend.DeleteExactRules(extraCopies);
+            if (!result.Succeeded)
+            {
+                LogLifecycleFailure(result, "DeleteExactDuplicateRules failed.");
+                throw new InvalidOperationException(result.Error ?? "The duplicate rules could not be deleted.");
+            }
+
+            // Read back: each duplicated rule must now exist exactly once.
+            var verify = _ruleQueryBackend.GetAllRuleSnapshots();
+            if (!verify.Succeeded || verify.Value is null)
+            {
+                throw new InvalidOperationException("Duplicate cleanup could not be verified: the firewall rules could not be read.");
+            }
+
+            foreach (var kept in extraCopies.DistinctBy(rule => rule.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                int remaining = verify.Value.Count(rule => DuplicateRuleCleanup.AreDuplicates(rule, kept));
+                if (remaining != 1)
+                {
+                    throw new InvalidOperationException(
+                        $"Duplicate cleanup could not be verified: rule '{kept.Name}' should exist once but Windows Firewall returned {remaining}.");
+                }
+            }
+
+            activityLogger.LogChange("Duplicate Rules Cleaned", $"{extraCopies.Count} exact duplicate rule(s) deleted.");
+            return extraCopies.Count;
+        }
+
         public async Task<string> ExportAllMfwRulesAsync()
         {
             var advancedRules = await _dataService.GetAggregatedRulesAsync(CancellationToken.None);

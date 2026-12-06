@@ -1116,9 +1116,12 @@ namespace MinimalFirewall
                 var deletedRules = await _actionsService.CleanUpOrphanedRulesAsync(cts.Token, progress);
                 if (!cts.IsCancellationRequested)
                 {
+                    // Upstream #222: also remove MFW rules that exist more than once with identical settings.
+                    int deletedDuplicates = await Task.Run(() => _actionsService.DeleteExactDuplicateRules());
                     statusForm.Close();
                     Messenger.MessageBox(
-                        $"{deletedRules.Count} orphaned rule(s) found and deleted.",
+                        $"{deletedRules.Count} orphaned rule(s) found and deleted.\r\n" +
+                        $"{deletedDuplicates} exact duplicate rule(s) deleted.",
                         "Cleanup Complete",
                         MessageBoxButtons.OK,
                         MsgIcon.None);
