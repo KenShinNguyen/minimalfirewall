@@ -291,7 +291,16 @@ public enum FirewallTaskType
     ImportRules,
     DeleteAllApplicationRules,
     ReplaceApplicationRules,
-    DeleteSelectedRule
+    DeleteSelectedRule,
+    ApplyWildcardMatch
+}
+
+/// <summary>Upstream: wildcard matches are applied on the background queue, off the event listener thread.</summary>
+public sealed record ApplyWildcardMatchPayload
+{
+    public string AppPath { get; init; } = string.Empty;
+    public string ServiceName { get; init; } = string.Empty;
+    public WildcardRule Rule { get; init; } = new();
 }
 
 public class FirewallTask

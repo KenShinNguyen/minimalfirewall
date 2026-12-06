@@ -611,16 +611,54 @@ namespace MinimalFirewall
                 return;
             }
 
-            string descriptionTag = $"{MFWConstants.WildcardDescriptionPrefix}{wildcard.FolderPath}]";
-            var result = _ruleLifecycleBackend.DeleteByDescription(descriptionTag);
+            // Rules carry a tag for their own wildcard, so removing one wildcard leaves the
+            // rules of another wildcard on the same folder alone (upstream).
+            var result = _ruleLifecycleBackend.DeleteByDescription(GetWildcardDescription(wildcard));
             if (!result.Succeeded)
             {
                 LogLifecycleFailure(result, $"DeleteRulesForWildcard failed for {wildcard.FolderPath}.");
                 return;
             }
 
+            // Older versions tagged rules with the folder only. Those cannot be told apart, so remove
+            // them only when no other wildcard still uses the folder.
+            string folder = PathResolver.NormalizePath(wildcard.FolderPath).TrimEnd('\\', '/');
+            bool folderStillUsed = (_wildcardRuleService?.GetRules() ?? []).Any(other =>
+                !WildcardRuleService.RulesEqual(other, wildcard) &&
+                string.Equals(PathResolver.NormalizePath(other.FolderPath).TrimEnd('\\', '/'), folder, StringComparison.OrdinalIgnoreCase));
+
+            if (!folderStillUsed)
+            {
+                var legacy = _ruleLifecycleBackend.DeleteByDescription($"{MFWConstants.WildcardDescriptionPrefix}{wildcard.FolderPath}]");
+                if (!legacy.Succeeded)
+                {
+                    LogLifecycleFailure(legacy, $"DeleteRulesForWildcard (legacy tag) failed for {wildcard.FolderPath}.");
+                }
+            }
+
             activityLogger.LogChange("Wildcard Rules Deleted", $"Deleted rules for folder {wildcard.FolderPath}");
         }
+
+        private static bool IsAnyValue(string? value) =>
+            string.IsNullOrWhiteSpace(value) || value.Trim() == "*";
+
+        private static string NormalizeAnyValue(string? value) =>
+            IsAnyValue(value) ? "*" : value!.Trim();
+
+        // One tag per wildcard definition. It still starts with the folder tag prefix, so
+        // grouping and the "is a wildcard rule" checks keep working.
+        internal static string GetWildcardDescription(WildcardRule rule) =>
+            $"{MFWConstants.WildcardDescriptionPrefix}" +
+            string.Join(
+                "|",
+                PathResolver.NormalizePath(rule.FolderPath),
+                string.IsNullOrWhiteSpace(rule.ExeName) ? "*" : rule.ExeName.Trim(),
+                rule.Action.Trim(),
+                rule.Protocol,
+                NormalizeAnyValue(rule.LocalPorts),
+                NormalizeAnyValue(rule.RemotePorts),
+                NormalizeAnyValue(rule.RemoteAddresses)) +
+            "]";
 
 
 
@@ -1616,7 +1654,7 @@ namespace MinimalFirewall
                     Status = act == Actions.Allow ? "Allow" : "Block",
                     IsEnabled = true,
                     Grouping = MFWConstants.WildcardRuleGroup,
-                    Description = $"{MFWConstants.WildcardDescriptionPrefix}{rule.FolderPath}]",
+                    Description = GetWildcardDescription(rule),
                     Protocol = protocol,
                     LocalPorts = (protocol == 6 || protocol == 17) ? (string.IsNullOrEmpty(rule.LocalPorts) ? "*" : rule.LocalPorts) : "*",
                     RemotePorts = (protocol == 6 || protocol == 17) ? (string.IsNullOrEmpty(rule.RemotePorts) ? "*" : rule.RemotePorts) : "*",
@@ -1662,7 +1700,8 @@ namespace MinimalFirewall
                 string ruleNameBase = string.IsNullOrEmpty(sName) ?
                 appNameBase : (sName == "*" ? appNameBase : sName);
 
-                if (rule.Protocol == ProtocolTypes.Any.Value)
+                // Port filters need TCP/UDP rules; without them one Any rule also covers other protocols (upstream).
+                if (rule.Protocol == ProtocolTypes.Any.Value && !(IsAnyValue(rule.LocalPorts) && IsAnyValue(rule.RemotePorts)))
                 {
                     string actionStr = parsedAction == Actions.Allow ? "" : "Block ";
                     ProcessTcpAndUdpRules(parsedDirection, (dir, proto, suffix) =>

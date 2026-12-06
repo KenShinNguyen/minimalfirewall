@@ -45,9 +45,14 @@ public sealed class FirewallRuleLifecycleBoundaryTests
         var backend = new FakeLifecycleBackend();
         var service = CreateService(backend);
 
-        service.DeleteRulesForWildcard(new WildcardRule { FolderPath = @"C:\Apps\*" });
+        var wildcard = new WildcardRule { FolderPath = @"C:\Apps\*" };
+        service.DeleteRulesForWildcard(wildcard);
 
-        Assert.Equal(["MFW_Wildcard_Path:[C:\\Apps\\*]"], backend.DeletedByDescription);
+        // Its own tag first; then the folder-only tag of older versions, since no other wildcard uses the folder.
+        Assert.Equal(
+            [FirewallActionsService.GetWildcardDescription(wildcard), "MFW_Wildcard_Path:[C:\\Apps\\*]"],
+            backend.DeletedByDescription);
+        Assert.StartsWith("MFW_Wildcard_Path:[", backend.DeletedByDescription[0]);
     }
 
     [Fact]

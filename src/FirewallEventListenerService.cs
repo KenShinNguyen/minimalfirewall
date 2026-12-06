@@ -556,16 +556,31 @@ namespace MinimalFirewall
 
         private bool CheckWildcardMatch(string appPath, string serviceName)
         {
-            var matchingRule = _wildcardRuleService.Match(appPath);
-            if (matchingRule != null)
+            WildcardRule? matchingRule = _wildcardRuleService.Match(appPath);
+            if (matchingRule == null)
             {
-                if (matchingRule.Action.StartsWith("Allow", StringComparison.OrdinalIgnoreCase) && ActionsService != null)
-                {
-                    ActionsService.ApplyWildcardMatch(appPath, serviceName, matchingRule);
-                }
-                return true;
+                return false;
             }
-            return false;
+
+            if (matchingRule.Action.StartsWith("Allow", StringComparison.OrdinalIgnoreCase))
+            {
+                if (BackgroundTaskService == null)
+                {
+                    _logAction($"[Wildcard] Cannot apply match because the background task service is unavailable: {appPath}");
+                    return false;
+                }
+
+                // Firewall changes belong on the background queue, not the event listener thread.
+                BackgroundTaskService.EnqueueTask(new FirewallTask(
+                    FirewallTaskType.ApplyWildcardMatch,
+                    new ApplyWildcardMatchPayload { AppPath = appPath, ServiceName = serviceName, Rule = matchingRule },
+                    "Applying wildcard match..."));
+            }
+
+            // Further blocked events arrive while the rule is being created; do not raise popups for them.
+            SnoozeNotificationsForApp(appPath, TimeSpan.FromSeconds(10));
+            _logAction($"[EventListener] Suppressed popup: wildcard rule matches for {appPath}");
+            return true;
         }
 
         private async Task<bool> CheckAutoAllowTrustedAsync(string appPath, string direction)

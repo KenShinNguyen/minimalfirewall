@@ -1080,20 +1080,20 @@ namespace MinimalFirewall
 
         public void CreateWildcardRule(PendingConnectionViewModel pending, WildcardRule newRule)
         {
-            _eventListenerService.SnoozeNotificationsForApp(pending.AppPath, TimeSpan.FromSeconds(5));
+            _eventListenerService.SnoozeNotificationsForApp(pending.AppPath, TimeSpan.FromSeconds(10));
             _eventListenerService.ClearPendingNotification(pending.AppPath, pending.Direction);
 
-            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.AddWildcardRule, newRule));
+            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.AddWildcardRule, newRule, "Saving wildcard definition..."));
 
-            string decision = newRule.Action.StartsWith("Block", StringComparison.OrdinalIgnoreCase) ? "Block" : "Allow";
-            var allowPayload = new ProcessPendingConnectionPayload
+            // Create the rules for this app from the wildcard itself, so they carry its tag and are
+            // removed with it, instead of a separate per-app rule (upstream).
+            var payload = new ApplyWildcardMatchPayload
             {
-                PendingConnection = pending,
-                Decision = decision,
-                Duration = default,
-                TrustPublisher = false
+                AppPath = pending.AppPath,
+                ServiceName = pending.ServiceName,
+                Rule = newRule
             };
-            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ProcessPendingConnection, allowPayload));
+            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ApplyWildcardMatch, payload, "Applying wildcard match..."));
 
             PendingConnections.Remove(pending);
         }
