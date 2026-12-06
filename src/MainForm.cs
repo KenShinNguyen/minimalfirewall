@@ -64,8 +64,8 @@ namespace MinimalFirewall
         private int _disposed;
         private volatile bool _isWindowsShuttingDown;
         private const int WM_ENDSESSION = 0x0016;
-        private const int BaseMainTabItemWidth = 85;
-        private const int BaseMainTabItemHeight = 120;
+        private const int BaseMainTabItemWidth = 44;
+        private const int BaseMainTabItemHeight = 172;
         #endregion
 
         #region Native Methods
@@ -470,7 +470,7 @@ namespace MinimalFirewall
             rescanButton.BringToFront();
         }
 
-        private static void RefreshAllThemedControls(Control parent)
+        internal static void RefreshAllThemedControls(Control parent)
         {
             foreach (Control control in parent.Controls)
             {
@@ -753,6 +753,7 @@ namespace MinimalFirewall
 
                 bool isDark = IsDarkModeEnabled;
                 var notifier = new NotifierForm(pending, isDark);
+                notifier.SearchEngine = _appSettings.SearchEngine;
                 notifier.FormClosed += Notifier_FormClosed;
                 notifier.TopMost = true;
                 notifier.Show();
