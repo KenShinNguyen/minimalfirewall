@@ -294,6 +294,9 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
     public FirewallRuleLifecycleOperationResult DeleteByName(IReadOnlyList<string> ruleNames)
         => Execute(() => DeleteRulesByName([.. ruleNames]), "delete rules by name");
 
+    public FirewallRuleLifecycleOperationResult DeleteExactRules(IReadOnlyList<FirewallRuleSnapshot> snapshots)
+        => Execute(() => DeleteExactRulesCore(snapshots), "delete exact rules");
+
     public FirewallRuleLifecycleOperationResult DeleteByDescription(string description)
         => Execute(() => DeleteRulesByDescription(description), "delete rules by description");
 
@@ -332,6 +335,97 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
         {
             return FirewallRuleLifecycleOperationResult.Failure(
                 $"{operationName} failed: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>
+    /// Windows can only remove a rule by name, and names are not unique. Each target is therefore
+    /// renamed to a unique transaction name first, then removed under that name, so no other rule
+    /// that shares its original name is touched.
+    /// </summary>
+    private static void DeleteExactRulesCore(IReadOnlyList<FirewallRuleSnapshot> snapshots)
+    {
+        if (snapshots.Count == 0)
+        {
+            return;
+        }
+
+        var remaining = new List<FirewallRuleSnapshot>(snapshots);
+        var targets = new List<(INetFwRule2 Rule, string OriginalName, string TransactionName)>();
+        INetFwPolicy2 firewallPolicy = GetLocalPolicy();
+        INetFwRules? comRules = null;
+
+        try
+        {
+            comRules = firewallPolicy.Rules;
+            foreach (INetFwRule2 rule in comRules)
+            {
+                bool keep = false;
+                try
+                {
+                    var live = WindowsFirewallRuleQueryBackend.CreateSnapshot(rule);
+                    int index = remaining.IndexOf(live);
+                    if (index >= 0)
+                    {
+                        remaining.RemoveAt(index);
+                        targets.Add((rule, live.Name, $"MFW-Delete-{Guid.NewGuid():N}"));
+                        keep = true;
+                    }
+                }
+                finally
+                {
+                    if (!keep)
+                    {
+                        Marshal.ReleaseComObject(rule);
+                    }
+                }
+            }
+
+            if (remaining.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    "The target firewall rules changed before deletion began. Nothing was deleted. " +
+                    "Refresh the rule list and try again.");
+            }
+
+            var renamed = new List<(INetFwRule2 Rule, string OriginalName, string TransactionName)>();
+            try
+            {
+                foreach (var target in targets)
+                {
+                    target.Rule.Name = target.TransactionName;
+                    renamed.Add(target);
+                }
+            }
+            catch
+            {
+                foreach (var target in renamed)
+                {
+                    try { target.Rule.Name = target.OriginalName; }
+                    catch (COMException ex) { Debug.WriteLine($"[ERROR] DeleteExactRules: could not restore name '{target.OriginalName}': {ex.Message}"); }
+                }
+
+                throw;
+            }
+
+            foreach (var target in targets)
+            {
+                comRules.Remove(target.TransactionName);
+            }
+        }
+        finally
+        {
+            foreach (var target in targets)
+            {
+                Marshal.ReleaseComObject(target.Rule);
+            }
+
+            if (comRules != null)
+            {
+                Marshal.ReleaseComObject(comRules);
+            }
+
+            Marshal.ReleaseComObject(firewallPolicy);
         }
     }
 }

@@ -54,6 +54,7 @@ namespace MinimalFirewall
         // "processing" flag during the window between Take() returning and the handler starting.
         private const int ShutdownDrainTimeoutMs = 5000;
         private int _outstandingWork;
+        private string? _lastOperationFailure;
         private readonly object _idleLock = new();
         private readonly List<TaskCompletionSource> _idleWaiters = [];
 
@@ -184,6 +185,8 @@ namespace MinimalFirewall
             catch (COMException comEx)
             {
                 _activityLogger.LogException($"BackgroundTask-{task.TaskType}-COM", comEx);
+                RecordOperationFailure(task, comEx);
+                result = TaskResult.CacheOnly;
             }
             catch (InvalidComObjectException invComEx)
             {
@@ -192,6 +195,10 @@ namespace MinimalFirewall
             catch (Exception ex)
             {
                 _activityLogger.LogException($"BackgroundTask-{task.TaskType}", ex);
+                RecordOperationFailure(task, ex);
+
+                // A failed mutation may have changed and then restored rules: refresh the cache.
+                result = TaskResult.CacheOnly;
             }
             finally
             {
@@ -214,6 +221,22 @@ namespace MinimalFirewall
                 Interlocked.Decrement(ref _outstandingWork);
                 SignalIdleIfQuiescent();
             }
+        }
+
+        /// <summary>
+        /// Returns and clears the message of the most recent task that failed, or null when
+        /// none failed since the last call. Pair with <see cref="WhenIdleAsync"/> to report the
+        /// outcome of a task the user is waiting for.
+        /// </summary>
+        public string? TakeLastOperationFailure() =>
+            Interlocked.Exchange(ref _lastOperationFailure, null);
+
+        private void RecordOperationFailure(FirewallTask task, Exception exception)
+        {
+            string message = string.IsNullOrWhiteSpace(task.Description)
+                ? exception.Message
+                : $"{task.Description}: {exception.Message}";
+            Volatile.Write(ref _lastOperationFailure, message);
         }
 
         public Task WhenIdleAsync()
@@ -337,6 +360,14 @@ namespace MinimalFirewall
                 p => _actionsService.CreateAdvancedRule(p.ViewModel, p.InterfaceTypes, p.IcmpTypesAndCodes), TaskResult.CacheOnly),
                 [FirewallTaskType.DeleteApplicationRules] = new ActionHandler<DeleteRulesPayload>(
                 p => _actionsService.DeleteApplicationRules(p.RuleIdentifiers), TaskResult.CacheOnly),
+                [FirewallTaskType.DeleteAllApplicationRules] = new ActionHandler<DeleteAllApplicationRulesPayload>(
+                p => _actionsService.DeleteAllRulesForApplication(p.AppPath), TaskResult.CacheOnly),
+                [FirewallTaskType.ReplaceApplicationRules] = new ActionHandler<ReplaceApplicationRulesPayload>(
+                p => _actionsService.ReplaceApplicationRules(p.AppPath, p.Directions, p.Action), TaskResult.CacheOnly),
+                [FirewallTaskType.DeleteSelectedRule] = new ActionHandler<DeleteSelectedRulePayload>(
+                p => _actionsService.DeleteSelectedRule(
+                    p.Rule ?? throw new InvalidOperationException("The selected rule definition was missing.")),
+                TaskResult.CacheOnly),
                 [FirewallTaskType.DeleteUwpRules] = new ActionHandler<DeleteRulesPayload>(
                 p => _actionsService.DeleteUwpRules(p.RuleIdentifiers), TaskResult.CacheOnly),
                 [FirewallTaskType.DeleteAdvancedRules] = new ActionHandler<DeleteRulesPayload>(

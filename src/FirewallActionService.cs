@@ -37,6 +37,7 @@ namespace MinimalFirewall
         private readonly IFirewallRuleLifecycleBackend _ruleLifecycleBackend = ruleLifecycleBackend ?? new WindowsFirewallRuleLifecycleBackend();
         private readonly IFirewallRuleQueryBackend _ruleQueryBackend = ruleQueryBackend ?? new WindowsFirewallRuleQueryBackend();
         private readonly IFirewallRuleCreationBackend _ruleCreationBackend = ruleCreationBackend ?? new WindowsFirewallRuleCreationBackend();
+        private ApplicationRuleReplacementService? _applicationRuleReplacementService;
         private readonly RuleMutationCoordinator _ruleMutationCoordinator = new(ruleCreationBackend ?? new WindowsFirewallRuleCreationBackend(), activityLogger);
 
         // Timer cleanup management
@@ -377,6 +378,69 @@ namespace MinimalFirewall
 
         public void DeleteApplicationRules(List<string> appPaths) =>
             ExecuteRuleDeletion(appPaths, _ruleLifecycleBackend.DeleteByPath, "Rule");
+
+        private ApplicationRuleReplacementService ApplicationRules =>
+            _applicationRuleReplacementService ??= new ApplicationRuleReplacementService(
+                _ruleQueryBackend,
+                _ruleLifecycleBackend,
+                _ruleCreationBackend);
+
+        public ApplicationRuleReplacementPreview PreviewApplicationRuleReplacement(
+            string appPath,
+            Directions directions,
+            string action) =>
+            ApplicationRules.PreviewReplacement(appPath, directions, action);
+
+        public ApplicationRuleDeletionPreview PreviewApplicationRuleDeletion(string appPath) =>
+            ApplicationRules.PreviewDeletion(appPath);
+
+        /// <summary>
+        /// Replaces every rule of the executable in the chosen directions. Throws when the
+        /// replacement fails, after restoring the original rules, so the task queue reports it.
+        /// </summary>
+        public void ReplaceApplicationRules(string appPath, Directions directions, string action)
+        {
+            try
+            {
+                ApplicationRules.ReplaceApplicationRules(appPath, directions, action);
+                activityLogger.LogChange("Application Rules Replaced", $"{action} {directions} for {appPath}");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException)
+            {
+                activityLogger.LogException("ReplaceApplicationRules", ex);
+                throw;
+            }
+        }
+
+        /// <summary>Deletes every rule of the executable, exactly as read, then checks none remain.</summary>
+        public void DeleteAllRulesForApplication(string appPath)
+        {
+            try
+            {
+                ApplicationRules.DeleteAllRulesForApplication(appPath);
+                activityLogger.LogChange("Application Rules Deleted", appPath);
+            }
+            catch (InvalidOperationException ex)
+            {
+                activityLogger.LogException("DeleteAllRulesForApplication", ex);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Deletes the single live rule the row was read from. Rules sharing its name are left alone.
+        /// </summary>
+        public void DeleteSelectedRule(FirewallRuleSnapshot rule)
+        {
+            if (!ApplicationRules.TryDeleteExactRule(rule, out string error))
+            {
+                var failure = new InvalidOperationException(error);
+                activityLogger.LogException("DeleteSelectedRule", failure);
+                throw failure;
+            }
+
+            activityLogger.LogChange("Rule Deleted", rule.Name);
+        }
 
         public void DeleteUwpRules(List<string> packageFamilyNames) =>
             ExecuteRuleDeletion(packageFamilyNames, _ruleLifecycleBackend.DeleteUwp, "UWP Rule");

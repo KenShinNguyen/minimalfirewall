@@ -42,6 +42,28 @@ public sealed class BackgroundFirewallTaskServiceObservabilityTests
                 && ReferenceEquals(entry.Exception, statusFailure));
     }
 
+    [Fact]
+    public async Task FailedTask_IsReportedOnceThroughTakeLastOperationFailure()
+    {
+        using var scope = new TaskServiceScope();
+        using var service = scope.CreateService();
+
+        Assert.Null(service.TakeLastOperationFailure());
+
+        service.EnqueueTask(new FirewallTask(
+            FirewallTaskType.DeleteSelectedRule,
+            new DeleteSelectedRulePayload(),
+            "Deleting rule"));
+
+        await service.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        string? failure = service.TakeLastOperationFailure();
+        Assert.NotNull(failure);
+        Assert.Contains("Deleting rule", failure, StringComparison.Ordinal);
+        Assert.Contains("missing", failure, StringComparison.Ordinal);
+        Assert.Null(service.TakeLastOperationFailure());
+    }
+
     private sealed class TaskServiceScope : IDisposable
     {
         private readonly string _directory = Path.Combine(

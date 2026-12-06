@@ -213,6 +213,9 @@ public class PendingConnectionViewModel
     public string LocalAddress { get; set; } = string.Empty;
     public string FilterId { get; set; } = string.Empty;
     public string LayerId { get; set; } = string.Empty;
+
+    /// <summary>When the blocked attempt was observed (local time).</summary>
+    public DateTime ObservedAt { get; set; } = DateTime.Now;
 }
 
 public class WildcardRule
@@ -285,7 +288,10 @@ public enum FirewallTaskType
     RemoveWildcardRule,
     RemoveWildcardDefinitionOnly,
     DeleteAllMfwRules,
-    ImportRules
+    ImportRules,
+    DeleteAllApplicationRules,
+    ReplaceApplicationRules,
+    DeleteSelectedRule
 }
 
 public class FirewallTask
@@ -313,6 +319,14 @@ public record ApplyApplicationRulePayload { public List<string> AppPaths { get; 
 public record ApplyServiceRulePayload { public string ServiceName { get; init; } = ""; public string Action { get; init; } = ""; public string? AppPath { get; init; } }
 public record ApplyUwpRulePayload { public List<UwpApp> UwpApps { get; init; } = []; public string Action { get; init; } = ""; }
 public record DeleteRulesPayload { public List<string> RuleIdentifiers { get; init; } = []; }
+public record DeleteAllApplicationRulesPayload { public string AppPath { get; init; } = string.Empty; }
+public record ReplaceApplicationRulesPayload
+{
+    public string AppPath { get; init; } = string.Empty;
+    public Directions Directions { get; init; }
+    public string Action { get; init; } = string.Empty;
+}
+public record DeleteSelectedRulePayload { public FirewallRuleSnapshot? Rule { get; init; } }
 public record DeleteWildcardRulePayload { public WildcardRule Wildcard { get; init; } = new(); }
 public record ProcessPendingConnectionPayload { public PendingConnectionViewModel PendingConnection { get; init; } = new(); public string Decision { get; init; } = ""; public TimeSpan Duration { get; init; } = default; public bool TrustPublisher { get; init; } = false; }
 public record ForeignRuleChangePayload { public FirewallRuleChange Change { get; init; } = new(); public bool Acknowledge { get; init; } = true; }
