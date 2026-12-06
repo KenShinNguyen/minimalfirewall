@@ -1233,8 +1233,8 @@ public sealed class ApplicationsControl : UserControl
         DataGridViewRow row) =>
         row.Cells
             .Cast<DataGridViewCell>()
-            .Where(cell => cell.OwningColumn.Visible)
-            .MinBy(cell => cell.OwningColumn.DisplayIndex);
+            .Where(cell => cell.OwningColumn is { Visible: true })
+            .MinBy(cell => cell.OwningColumn!.DisplayIndex);
 
     private static ThemedDataGridView CreateGrid() =>
         new()
