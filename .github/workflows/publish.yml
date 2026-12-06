@@ -1,0 +1,97 @@
+name: Publish
+
+# Builds the single-file Minimal.Firewall.exe for this fork.
+#   - Push a tag like v2.8.5: build, test, and create a GitHub release with the exe.
+#   - Pull requests that change this workflow: build and test only, upload the exe
+#     as a workflow artifact so the pipeline can be checked before tagging.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: ['.github/workflows/publish.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish win-x64 exe
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      PUBLISH_DIR: ${{ github.workspace }}\publish
+      ASSET_NAME: Minimal.Firewall.exe
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # The NetFwTypeLib COM reference needs the .NET Framework MSBuild.
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
+
+      # A tag must match the version baked into the exe, so a release never
+      # ships a binary that reports a different version than its tag.
+      - name: Check tag matches project version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          [xml]$proj = Get-Content src/MinimalFirewall.csproj
+          $fileVersion = ($proj.Project.PropertyGroup | Where-Object { $_.FileVersion } | Select-Object -First 1).FileVersion
+          $expected = 'v' + (($fileVersion -split '\.')[0..2] -join '.')
+          if ($env:TAG -ne $expected) {
+            Write-Error "Tag '$env:TAG' does not match FileVersion $fileVersion in MinimalFirewall.csproj (expected tag '$expected')."
+            exit 1
+          }
+          Write-Host "Tag $env:TAG matches FileVersion $fileVersion."
+
+      - name: Restore
+        run: msbuild src/MinimalFirewall.sln /t:Restore /p:Configuration=Release /p:Platform=x64
+
+      - name: Build
+        run: msbuild src/MinimalFirewall.sln /t:Build /p:Configuration=Release /p:Platform=x64
+
+      - name: Unit tests
+        run: dotnet test tests/MinimalFirewall.Tests/MinimalFirewall.Tests.csproj --no-build --no-restore --configuration Release --property:Platform=x64 --logger "console;verbosity=normal"
+
+      # Same settings as src/.build_singlefile.bat: framework-dependent single file.
+      - name: Publish single-file exe
+        run: msbuild src/MinimalFirewall.csproj /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=false /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true "/p:PublishDir=$env:PUBLISH_DIR/"
+
+      - name: Rename exe and write checksum
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem $env:PUBLISH_DIR -Filter *.exe
+          if ($exe.Count -ne 1) {
+            Write-Error "Expected exactly one exe in $env:PUBLISH_DIR, found: $($exe.Name -join ', ')"
+            exit 1
+          }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item $exe.FullName "dist/$env:ASSET_NAME"
+          $hash = (Get-FileHash "dist/$env:ASSET_NAME" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $env:ASSET_NAME" | Set-Content -NoNewline -Encoding ascii "dist/$env:ASSET_NAME.sha256"
+          Get-ChildItem dist | Format-Table Name, Length
+          Write-Host "SHA-256: $hash"
+
+      - name: Upload exe artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: minimal-firewall-${{ github.run_number }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create $env:TAG "dist/$env:ASSET_NAME" "dist/$env:ASSET_NAME.sha256" --repo $env:GITHUB_REPOSITORY --title "Minimal Firewall $env:TAG" --generate-notes --verify-tag

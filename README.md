@@ -10,9 +10,10 @@ Minimal Firewall enhances the built-in Windows Firewall to block all unknown net
 
 Unlike most other Firewall programs, Minimal Firewall acts as a frontend, avoiding enlarging your computer's attack surface by playing around with lower levels of the WFP. Minimal Firewall also has an audit feature to examine new rules added to Windows Firewall. When you use a WFP app, it acts as a filter on top of Windows Firewall. The problem is that Microsoft sets varying levels of importance to its firewall rules (e.g. those changed in group  policy editor or related to Windows Defender may have higher importance). So if the filter and Windows Firewall rules conflict, it's not clear which one supercedes the other. Minimal Firewall avoids this by working directly with Windows Firewall without having to shut off this key part of your Windows security. 
 
-### 💾 Download the latest version [here](https://github.com/deminimis/minimalfirewall/releases)
+### 💾 Download the latest version of this fork [here](https://github.com/KenShinNguyen/minimalfirewall/releases)
+Each release includes `Minimal.Firewall.exe` and a `.sha256` checksum file.
 <br>
-or install with <b>Winget</b> (<i>may be a version behind while waiting to be approved</i>: <pre><code>winget install Deminimis.MinimalFirewall</code></pre>
+The <b>Winget</b> package installs the upstream build from [deminimis/minimalfirewall](https://github.com/deminimis/minimalfirewall), not this fork (<i>may be a version behind while waiting to be approved</i>): <pre><code>winget install Deminimis.MinimalFirewall</code></pre>
 </br>
 
 #### Prerequisites
