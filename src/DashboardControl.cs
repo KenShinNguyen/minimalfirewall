@@ -576,7 +576,7 @@ namespace MinimalFirewall
             {
                 var settings = new DashboardLayoutSettings { SplitterDistance = splitContainer.SplitterDistance };
                 string json = JsonSerializer.Serialize(settings);
-                File.WriteAllText(_layoutSettingsPath, json);
+                FileUtility.WriteAllTextAtomic(_layoutSettingsPath, json);
             }
             catch (Exception ex)
             {

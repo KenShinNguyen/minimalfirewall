@@ -64,7 +64,7 @@ namespace MinimalFirewall
                     logEntries.Add(newLogEntry);
 
                     string newJson = JsonSerializer.Serialize(logEntries, _jsonOptions);
-                    File.WriteAllText(_changeLogFilePath, newJson);
+                    FileUtility.WriteAllTextAtomic(_changeLogFilePath, newJson);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
                 {

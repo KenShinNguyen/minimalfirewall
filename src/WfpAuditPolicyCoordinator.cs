@@ -78,20 +78,8 @@ public sealed class FileWfpAuditStateStore : IWfpAuditStateStore
             Directory.CreateDirectory(directory);
         }
 
-        string tempPath = $"{_stateFilePath}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            string json = JsonSerializer.Serialize(state, JsonOptions);
-            File.WriteAllText(tempPath, json);
-            File.Move(tempPath, _stateFilePath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tempPath))
-            {
-                File.Delete(tempPath);
-            }
-        }
+        string json = JsonSerializer.Serialize(state, JsonOptions);
+        FileUtility.WriteAllTextAtomic(_stateFilePath, json);
     }
 
     public void Delete()

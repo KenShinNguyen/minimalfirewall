@@ -59,9 +59,7 @@ namespace MinimalFirewall
 
                     var rulesToSave = new Dictionary<string, DateTime>(_temporaryRules, StringComparer.OrdinalIgnoreCase);
                     string json = JsonSerializer.Serialize(rulesToSave, TempRuleJsonContext.Default.DictionaryStringDateTime);
-                    string tempPath = _storagePath + ".tmp";
-                    File.WriteAllText(tempPath, json);
-                    File.Move(tempPath, _storagePath, overwrite: true);
+                    FileUtility.WriteAllTextAtomic(_storagePath, json);
                 }
                 catch (Exception ex)
                 {
