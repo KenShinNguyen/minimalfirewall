@@ -48,7 +48,6 @@ namespace MinimalFirewall
         // titled cards that flow two per row on wide windows and one per row on narrow ones.
         private readonly List<Control> _cards = [];
         private FlowLayoutPanel? _cardFlow;
-        private int _cardWidth;
 
         private void BuildCardLayout()
         {
@@ -265,7 +264,6 @@ namespace MinimalFirewall
         protected override void OnDpiChangedAfterParent(EventArgs e)
         {
             base.OnDpiChangedAfterParent(e);
-            _cardWidth = 0;
             SizeCards();
         }
         #endregion
