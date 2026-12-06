@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 namespace MinimalFirewall
 {
-    internal enum WindowCloseAction
+    public enum WindowCloseAction
     {
         AllowWindowsShutdown,
         HideToTray,
