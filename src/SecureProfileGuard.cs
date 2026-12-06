@@ -20,7 +20,7 @@ public sealed class SecureProfileGuard : IDisposable
     private readonly Func<DateTime> _utcNow;
     private readonly object _sync = new();
     private readonly Queue<DateTime> _recentRestores = new();
-    private readonly Timer _debounce;
+    private readonly System.Threading.Timer _debounce;
     private IDisposable? _watch;
     private HashSet<FirewallProfileKind> _enabledBaseline = [];
     private bool _locked;
@@ -38,7 +38,7 @@ public sealed class SecureProfileGuard : IDisposable
         _backend = backend ?? throw new ArgumentNullException(nameof(backend));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
-        _debounce = new Timer(_ => Check());
+        _debounce = new System.Threading.Timer(_ => Check());
     }
 
     internal bool IsStopped
