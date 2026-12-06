@@ -24,7 +24,8 @@ namespace MinimalFirewall
         ISystemFirewallRuleBackend? systemRuleBackend = null,
         IFirewallRuleLifecycleBackend? ruleLifecycleBackend = null,
         IFirewallRuleQueryBackend? ruleQueryBackend = null,
-        IFirewallRuleCreationBackend? ruleCreationBackend = null) : IDisposable
+        IFirewallRuleCreationBackend? ruleCreationBackend = null,
+        IFirewallProfileGuardBackend? profileGuardBackend = null) : IDisposable
     {
         public FirewallSentryService SentryService => sentryService;
 
@@ -38,6 +39,12 @@ namespace MinimalFirewall
         private readonly IFirewallRuleQueryBackend _ruleQueryBackend = ruleQueryBackend ?? new WindowsFirewallRuleQueryBackend();
         private readonly IFirewallRuleCreationBackend _ruleCreationBackend = ruleCreationBackend ?? new WindowsFirewallRuleCreationBackend();
         private ApplicationRuleReplacementService? _applicationRuleReplacementService;
+        private readonly IFirewallProfileGuardBackend _profileGuardBackend = profileGuardBackend ?? new WindowsFirewallProfileGuardBackend();
+        private SecureProfileGuard? _lockdownGuard;
+
+        /// <summary>Secure Profile: restores Lockdown Mode when another program changes a profile.</summary>
+        public SecureProfileGuard LockdownGuard => _lockdownGuard ??= new SecureProfileGuard(_profileGuardBackend, activityLogger);
+
         private readonly RuleMutationCoordinator _ruleMutationCoordinator = new(ruleCreationBackend ?? new WindowsFirewallRuleCreationBackend(), activityLogger);
 
         // Timer cleanup management
@@ -72,6 +79,7 @@ namespace MinimalFirewall
                         timer.Dispose();
                     }
                     _temporaryRuleTimers.Clear();
+                    _lockdownGuard?.Dispose();
                 }
                 _disposed = true;
             }
@@ -770,6 +778,9 @@ namespace MinimalFirewall
                 return;
             }
 
+            // Tell Secure Profile first, so this change is not mistaken for an outside one.
+            _lockdownGuard?.Expect(newLockdownState);
+
             var applySucceeded = FirewallPolicyGuard.TrySetDefaultOutboundAction(
                 _policyBackend,
                 targetAction,
@@ -777,6 +788,8 @@ namespace MinimalFirewall
 
             if (!applySucceeded)
             {
+                _lockdownGuard?.Expect(!newLockdownState);
+
                 var applySummary = applyResult?.DiagnosticSummary;
                 activityLogger.LogDebug(
                     string.IsNullOrWhiteSpace(applySummary)
