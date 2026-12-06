@@ -144,6 +144,8 @@ public sealed class WindowsFirewallBackend : IFirewallBackend
                 results.Add(new ProfileActionResult { Profile = (int)profile, Succeeded = true, PreviousAction = FirewallOutboundActionMapper.TryFromComAction(previous) });
             }
 
+            ApplyGroupPolicyOverrides(results, requestedAction);
+
             bool anyFailed = results.Exists(r => !r.Succeeded);
             bool rolledBack = false;
             bool rollbackIncomplete = false;
@@ -171,6 +173,69 @@ public sealed class WindowsFirewallBackend : IFirewallBackend
             };
         }
         finally { Marshal.ReleaseComObject(firewallPolicy); }
+    }
+
+    /// <summary>
+    /// Marks a profile as failed when Group Policy enforces a different default outbound
+    /// action than the one requested (upstream PR #202). The local read-back cannot see
+    /// that override, so without this check Lockdown could report success while a
+    /// profile still allowed all outbound traffic.
+    /// </summary>
+    private static void ApplyGroupPolicyOverrides(
+        List<ProfileActionResult> results,
+        FirewallOutboundAction requestedAction)
+    {
+        for (int i = 0; i < results.Count; i++)
+        {
+            ProfileActionResult result = results[i];
+            if (!result.Succeeded)
+            {
+                continue;
+            }
+
+            string? error;
+            try
+            {
+                error = FirewallGroupPolicy.DescribeOverride(
+                    ReadGroupPolicyDefaultOutboundAction(result.Profile),
+                    requestedAction);
+            }
+            catch (Exception ex) when (
+                ex is System.Security.SecurityException or
+                UnauthorizedAccessException or
+                System.IO.IOException)
+            {
+                Debug.WriteLine($"[ERROR] Could not read the Group Policy outbound action for profile {result.Profile}: {ex.Message}");
+                error = $"The Group Policy firewall settings could not be read ({ex.GetType().Name}), so the result cannot be verified.";
+            }
+
+            if (error == null)
+            {
+                continue;
+            }
+
+            Debug.WriteLine($"[ERROR] SetDefaultOutboundAction ({result.ProfileName}): {error}");
+            results[i] = new ProfileActionResult
+            {
+                Profile = result.Profile,
+                Succeeded = false,
+                PreviousAction = result.PreviousAction,
+                Error = error
+            };
+        }
+    }
+
+    private static object? ReadGroupPolicyDefaultOutboundAction(int profile)
+    {
+        string? keyName = FirewallGroupPolicy.GetProfileKeyName(profile);
+        if (keyName == null)
+        {
+            return null;
+        }
+
+        using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+            $@"{FirewallGroupPolicy.PoliciesRoot}\{keyName}");
+        return key?.GetValue(FirewallGroupPolicy.DefaultOutboundActionValueName);
     }
 
     private static FirewallPolicyOperationResult ToPolicyOperationResult(

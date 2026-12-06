@@ -7,6 +7,13 @@ using System.Windows.Forms;
 
 namespace MinimalFirewall
 {
+    public enum WindowCloseAction
+    {
+        AllowWindowsShutdown,
+        HideToTray,
+        ExitApplication
+    }
+
     internal sealed class WindowLifecycleController : IDisposable
     {
         private readonly Form _form;
@@ -68,6 +75,29 @@ namespace MinimalFirewall
 
         internal bool ShouldExit(CloseReason closeReason)
             => ShouldExitApplication(_appSettings.CloseToTray, closeReason);
+
+        internal WindowCloseAction DecideCloseAction(CloseReason closeReason)
+            => DecideCloseAction(_appSettings.CloseToTray, closeReason);
+
+        // Upstream PR #226: during WM_QUERYENDSESSION Windows only asks whether it may
+        // end the session; another application can still cancel the shutdown. Never
+        // cancel, save UI state or re-enter Application.Exit from that query.
+        internal static WindowCloseAction DecideCloseAction(bool closeToTray, CloseReason closeReason)
+        {
+            if (closeReason == CloseReason.WindowsShutDown)
+            {
+                return WindowCloseAction.AllowWindowsShutdown;
+            }
+
+            return ShouldExitApplication(closeToTray, closeReason)
+                ? WindowCloseAction.ExitApplication
+                : WindowCloseAction.HideToTray;
+        }
+
+        // WM_ENDSESSION carries wParam == 0 when the shutdown was cancelled after the
+        // query, so the app keeps running and must resume UI updates.
+        internal static bool IsSessionEnding(IntPtr endSessionWParam)
+            => endSessionWParam != IntPtr.Zero;
 
         internal static bool ShouldExitApplication(bool closeToTray, CloseReason closeReason)
             => !closeToTray || closeReason != CloseReason.UserClosing;

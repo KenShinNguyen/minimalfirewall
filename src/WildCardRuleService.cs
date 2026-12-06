@@ -174,9 +174,7 @@ namespace MinimalFirewall
             try
             {
                 string json = JsonSerializer.Serialize(_rules, WildcardRuleJsonContext.Default.ListWildcardRule);
-                string tempPath = _configPath + ".tmp";
-                File.WriteAllText(tempPath, json);
-                File.Move(tempPath, _configPath, overwrite: true);
+                FileUtility.WriteAllTextAtomic(_configPath, json);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

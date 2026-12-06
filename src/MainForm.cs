@@ -62,6 +62,8 @@ namespace MinimalFirewall
         private System.Windows.Forms.Timer? _trayBlinkTimer;
         private bool _trayBlinkState = false;
         private int _disposed;
+        private volatile bool _isWindowsShuttingDown;
+        private const int WM_ENDSESSION = 0x0016;
         private const int BaseMainTabItemWidth = 85;
         private const int BaseMainTabItemHeight = 120;
         #endregion
@@ -926,12 +928,23 @@ namespace MinimalFirewall
 
         private void MainForm_FormClosing(object? sender, FormClosingEventArgs e)
         {
+            WindowCloseAction closeAction = _windowLifecycleController?.DecideCloseAction(e.CloseReason)
+                ?? WindowLifecycleController.DecideCloseAction(closeToTray: false, e.CloseReason);
+
+            if (closeAction == WindowCloseAction.AllowWindowsShutdown)
+            {
+                // Never interrupt or delay a Windows shutdown (upstream PR #226).
+                // Queued UI callbacks are dropped until WM_ENDSESSION says otherwise.
+                _isWindowsShuttingDown = true;
+                e.Cancel = false;
+                return;
+            }
+
             _windowLifecycleController?.SaveWindowState();
 
             settingsControl1.SaveSettingsFromUI();
-            bool isExiting = _windowLifecycleController?.ShouldExit(e.CloseReason) ?? true;
 
-            if (!isExiting)
+            if (closeAction == WindowCloseAction.HideToTray)
             {
                 e.Cancel = true;
                 Hide();
@@ -1533,8 +1546,19 @@ namespace MinimalFirewall
 
         private bool IsTeardownInProgress()
             => ShouldSkipUiInvoke(
-                Volatile.Read(ref _disposed) != 0 || Disposing || IsDisposed,
+                _isWindowsShuttingDown || Volatile.Read(ref _disposed) != 0 || Disposing || IsDisposed,
                 IsHandleCreated);
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_ENDSESSION && !WindowLifecycleController.IsSessionEnding(m.WParam))
+            {
+                // Another application cancelled the shutdown: resume normal UI updates.
+                _isWindowsShuttingDown = false;
+            }
+
+            base.WndProc(ref m);
+        }
 
         private bool SafeInvoke(Action action)
         {

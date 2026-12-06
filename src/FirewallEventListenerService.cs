@@ -312,8 +312,17 @@ namespace MinimalFirewall
                 string destAddress = GetValueFromXml(xmlContent, "DestAddress");
                 string destPort = GetValueFromXml(xmlContent, "DestPort");
 
-                string remoteAddress = direction == DirectionInbound ? sourceAddress : destAddress;
-                string remotePort = direction == DirectionInbound ? sourcePort : destPort;
+                // Outbound: local = source, remote = destination. Inbound: the reverse.
+                var endpoints = DeriveEndpoints(
+                    direction,
+                    sourceAddress,
+                    sourcePort,
+                    destAddress,
+                    destPort,
+                    legacyRemoteAddress: GetValueFromXml(xmlContent, "RemoteAddress"),
+                    legacyRemotePort: GetValueFromXml(xmlContent, "RemotePort"));
+                string remoteAddress = endpoints.RemoteAddress;
+                string remotePort = endpoints.RemotePort;
                 string protocol = GetValueFromXml(xmlContent, "Protocol");
                 string filterId = GetValueFromXml(xmlContent, "FilterRTID");
                 string xmlServiceName = GetValueFromXml(xmlContent, "ServiceName");
@@ -370,7 +379,22 @@ namespace MinimalFirewall
                     return;
                 }
 
-                MfwRuleStatus existingRuleStatus = await _dataService.CheckMfwRuleStatusAsync(appPath, serviceName, direction);
+                var matchContext = new PendingConnectionViewModel
+                {
+                    ProcessId = pidStr,
+                    AppPath = appPath,
+                    Direction = direction,
+                    ServiceName = serviceName,
+                    Protocol = protocol,
+                    RemoteAddress = remoteAddress,
+                    RemotePort = remotePort,
+                    LocalAddress = endpoints.LocalAddress,
+                    LocalPort = endpoints.LocalPort,
+                    FilterId = filterId,
+                    LayerId = layerId
+                };
+
+                MfwRuleStatus existingRuleStatus = await _dataService.CheckMfwRuleStatusAsync(matchContext);
                 if (existingRuleStatus == MfwRuleStatus.MfwBlock)
                 {
                     ClearPendingNotification(appPath, direction);
@@ -427,6 +451,8 @@ namespace MinimalFirewall
                     Protocol = protocol,
                     RemotePort = remotePort,
                     RemoteAddress = remoteAddress,
+                    LocalPort = endpoints.LocalPort,
+                    LocalAddress = endpoints.LocalAddress,
                     FilterId = filterId,
                     LayerId = layerId
                 };
@@ -642,6 +668,46 @@ namespace MinimalFirewall
             }
 
             return false;
+        }
+
+        internal readonly record struct ConnectionEndpoints(
+            string LocalAddress,
+            string LocalPort,
+            string RemoteAddress,
+            string RemotePort);
+
+        /// <summary>
+        /// Maps the 5157 Source/Dest fields to local and remote endpoints from the direction
+        /// (inbound: local = destination; otherwise local = source). The legacy
+        /// RemoteAddress/RemotePort names are used only when the official fields are missing.
+        /// </summary>
+        internal static ConnectionEndpoints DeriveEndpoints(
+            string direction,
+            string sourceAddress,
+            string sourcePort,
+            string destAddress,
+            string destPort,
+            string legacyRemoteAddress,
+            string legacyRemotePort)
+        {
+            bool inbound = direction == DirectionInbound;
+
+            string localAddress = inbound ? destAddress : sourceAddress;
+            string localPort = inbound ? destPort : sourcePort;
+            string remoteAddress = inbound ? sourceAddress : destAddress;
+            string remotePort = inbound ? sourcePort : destPort;
+
+            if (string.IsNullOrEmpty(remoteAddress))
+            {
+                remoteAddress = legacyRemoteAddress;
+            }
+
+            if (string.IsNullOrEmpty(remotePort))
+            {
+                remotePort = legacyRemotePort;
+            }
+
+            return new ConnectionEndpoints(localAddress, localPort, remoteAddress, remotePort);
         }
 
         private bool IsNetworkNoise(string remoteIp)
