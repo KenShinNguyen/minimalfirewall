@@ -11,6 +11,8 @@ namespace MinimalFirewall
         private System.Windows.Forms.TabPage systemChangesTabPage;
         private System.Windows.Forms.TabPage settingsTabPage;
         private System.Windows.Forms.TabPage groupsTabPage;
+        private System.Windows.Forms.TabPage applicationsTabPage;
+        private ApplicationsControl applicationsControl1;
         private System.Windows.Forms.TabPage liveConnectionsTabPage;
         private DarkModeForms.ThemedButton lockdownButton;
         private DarkModeForms.ThemedButton rescanButton;
@@ -75,6 +77,8 @@ namespace MinimalFirewall
             systemChangesTabPage = new TabPage();
             auditControl1 = new AuditControl();
             groupsTabPage = new TabPage();
+            applicationsTabPage = new TabPage();
+            applicationsControl1 = new ApplicationsControl();
             groupsControl1 = new GroupsControl();
             liveConnectionsTabPage = new TabPage();
             liveConnectionsControl1 = new LiveConnectionsControl();
@@ -103,6 +107,7 @@ namespace MinimalFirewall
             mainTabControl.Alignment = TabAlignment.Left;
             mainTabControl.Controls.Add(dashboardTabPage);
             mainTabControl.Controls.Add(rulesTabPage);
+            mainTabControl.Controls.Add(applicationsTabPage);
             mainTabControl.Controls.Add(wildcardRulesTabPage);
             mainTabControl.Controls.Add(systemChangesTabPage);
             mainTabControl.Controls.Add(groupsTabPage);
@@ -254,6 +259,24 @@ namespace MinimalFirewall
             auditControl1.Name = "auditControl1";
             auditControl1.Size = new Size(870, 737);
             auditControl1.TabIndex = 0;
+            // 
+            // applicationsTabPage
+            // 
+            applicationsTabPage.BorderStyle = BorderStyle.FixedSingle;
+            applicationsTabPage.Controls.Add(applicationsControl1);
+            applicationsTabPage.ImageIndex = 3;
+            applicationsTabPage.Location = new Point(124, 4);
+            applicationsTabPage.Name = "applicationsTabPage";
+            applicationsTabPage.Padding = new Padding(3);
+            applicationsTabPage.Size = new Size(872, 739);
+            applicationsTabPage.Tag = "themed";
+            applicationsTabPage.Text = "Applications";
+            applicationsTabPage.UseVisualStyleBackColor = true;
+            // 
+            // applicationsControl1
+            // 
+            applicationsControl1.Dock = DockStyle.Fill;
+            applicationsControl1.Name = "applicationsControl1";
             // 
             // groupsTabPage
             // 

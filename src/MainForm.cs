@@ -176,6 +176,7 @@ namespace MinimalFirewall
             wildcardRulesControl1.Initialize(_wildcardRuleService, _backgroundTaskService, _appSettings);
             auditControl1.Initialize(_mainViewModel, _firewallSentryService, _appSettings);
             groupsControl1.Initialize(_groupManager, _backgroundTaskService);
+            applicationsControl1.Initialize(_mainViewModel, _appSettings, _iconService, _actionsService, _backgroundTaskService);
             liveConnectionsControl1.Initialize(_mainViewModel.TrafficMonitorViewModel, _appSettings, _iconService, _backgroundTaskService, _actionsService);
 
             settingsControl1.Initialize(_appSettings, _startupService, _whitelistService, _actionsService, _activityLogger, _mainViewModel, appImageList, "Version " + Assembly.GetExecutingAssembly().GetName()?.Version?.ToString(3));
@@ -289,6 +290,13 @@ namespace MinimalFirewall
             }
 
             UpdateTrayStatus();
+
+            _actionsService.LockdownGuard.Restored += message => SafeInvoke(() =>
+            {
+                UpdateTrayStatus();
+                notifyIcon?.ShowBalloonTip(5000, "Secure Profile", message, ToolTipIcon.Warning);
+            });
+            _actionsService.LockdownGuard.Start(MainViewModel.IsLockedDown);
 
             await Task.Run(_actionsService.ReenableMfwRules);
 
@@ -439,6 +447,7 @@ namespace MinimalFirewall
             RefreshAllThemedControls(this);
 
             rulesControl1.ApplyThemeFixes();
+            applicationsControl1.ApplyThemeFixes();
             auditControl1.ApplyThemeFixes();
             settingsControl1.ApplyTheme(isDark);
             settingsControl1.ApplyThemeFixes();
@@ -1068,6 +1077,9 @@ namespace MinimalFirewall
                     case "groupsTabPage":
                         await groupsControl1.OnTabSelectedAsync();
                         break;
+                    case "applicationsTabPage":
+                        await applicationsControl1.ReloadRulesAsync();
+                        break;
                     case "liveConnectionsTabPage":
                         liveConnectionsControl1.UpdateEnabledState();
                         await LoadLiveConnectionsAsync();
@@ -1367,6 +1379,10 @@ namespace MinimalFirewall
                 else if (mainTabControl.SelectedTab == liveConnectionsTabPage)
                 {
                     await LoadLiveConnectionsAsync();
+                }
+                else if (mainTabControl.SelectedTab == applicationsTabPage)
+                {
+                    await applicationsControl1.ReloadRulesAsync();
                 }
                 else
                 {

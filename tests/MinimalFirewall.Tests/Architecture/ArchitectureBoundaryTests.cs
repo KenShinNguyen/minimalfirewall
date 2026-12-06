@@ -25,7 +25,8 @@ public sealed class ArchitectureBoundaryTests
         "WindowsFirewallRuleObservationBackend.cs",
         "WindowsFirewallRuleQueryBackend.cs",
         "WindowsFirewallRuleUpdateBackend.cs",
-        "WindowsSystemFirewallRuleBackend.cs"
+        "WindowsSystemFirewallRuleBackend.cs",
+        "WindowsFirewallProfileGuardBackend.cs"
     };
 
     private static readonly string[] ConcreteWindowsBackends =
@@ -38,7 +39,8 @@ public sealed class ArchitectureBoundaryTests
         "WindowsFirewallRuleObservationBackend",
         "WindowsFirewallRuleQueryBackend",
         "WindowsFirewallRuleUpdateBackend",
-        "WindowsSystemFirewallRuleBackend"
+        "WindowsSystemFirewallRuleBackend",
+        "WindowsFirewallProfileGuardBackend"
     ];
 
     private static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> ScopedMethodExceptions =
@@ -64,6 +66,7 @@ public sealed class ArchitectureBoundaryTests
                 @"^\s*private\s+readonly\s+IFirewallRuleLifecycleBackend\s+_ruleLifecycleBackend\s*=.*new\s+WindowsFirewallRuleLifecycleBackend\s*\(\s*\)\s*;\s*$",
                 @"^\s*private\s+readonly\s+IFirewallRuleQueryBackend\s+_ruleQueryBackend\s*=.*new\s+WindowsFirewallRuleQueryBackend\s*\(\s*\)\s*;\s*$",
                 @"^\s*private\s+readonly\s+IFirewallRuleCreationBackend\s+_ruleCreationBackend\s*=.*new\s+WindowsFirewallRuleCreationBackend\s*\(\s*\)\s*;\s*$",
+                @"^\s*private\s+readonly\s+IFirewallProfileGuardBackend\s+_profileGuardBackend\s*=.*new\s+WindowsFirewallProfileGuardBackend\s*\(\s*\)\s*;\s*$",
                 @"^\s*private\s+readonly\s+RuleMutationCoordinator\s+_ruleMutationCoordinator\s*=.*new\s+WindowsFirewallRuleCreationBackend\s*\(\s*\).*;\s*$"
             ],
             ["FirewallGroups.cs"] =
