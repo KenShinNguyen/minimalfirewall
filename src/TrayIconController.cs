@@ -21,6 +21,8 @@ namespace MinimalFirewall
 
         internal ToolStripMenuItem LockdownMenuItem { get; }
         internal ToolStripMenuItem BlockAllMenuItem { get; }
+        internal ToolStripMenuItem? AllowAllOutboundMenuItem { get; }
+        internal const string AllowAllOutboundText = "Allow All Outbound for 5 Minutes";
 
         internal TrayIconController(
             NotifyIcon notifyIcon,
@@ -29,7 +31,8 @@ namespace MinimalFirewall
             EventHandler toggleBlockAll,
             EventHandler showWindow,
             EventHandler exitApplication,
-            CancelEventHandler menuOpening)
+            CancelEventHandler menuOpening,
+            EventHandler? allowAllOutbound = null)
         {
             ArgumentNullException.ThrowIfNull(notifyIcon);
             ArgumentNullException.ThrowIfNull(toggleLockdown);
@@ -46,6 +49,12 @@ namespace MinimalFirewall
             _contextMenu = new ContextMenuStrip();
             _contextMenu.Items.Add(LockdownMenuItem);
             _contextMenu.Items.Add(BlockAllMenuItem);
+            if (allowAllOutbound != null)
+            {
+                AllowAllOutboundMenuItem = new ToolStripMenuItem(AllowAllOutboundText, null, allowAllOutbound);
+                _contextMenu.Items.Add(AllowAllOutboundMenuItem);
+            }
+
             _contextMenu.Items.Add(new ToolStripMenuItem("Show", null, showWindow));
             _contextMenu.Items.Add(new ToolStripMenuItem("Exit", null, exitApplication));
             _contextMenu.Opening += menuOpening;

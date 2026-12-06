@@ -89,6 +89,7 @@ namespace MinimalFirewall
 
             SetupTempAllowMenu();
             SetupAllowMenu();
+            SetupIgnoreMenu();
         }
 
         // Restore window position
@@ -144,9 +145,40 @@ namespace MinimalFirewall
             }
         }
 
+        // Upstream PR #197: the popup appears on top of whatever the user is doing; a click or key press
+        // aimed at another window must not land on Allow. Keep the allowing buttons disabled briefly.
+        internal const int AllowDelayMs = 900;
+
+        private void DelayAllowButtons()
+        {
+            Button[] allowing = [allowButton, tempAllowButton];
+            foreach (var button in allowing)
+            {
+                button.Enabled = false;
+            }
+
+            var timer = new System.Windows.Forms.Timer { Interval = AllowDelayMs };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                timer.Dispose();
+                if (IsDisposed)
+                {
+                    return;
+                }
+
+                foreach (var button in allowing)
+                {
+                    button.Enabled = true;
+                }
+            };
+            timer.Start();
+        }
+
         protected override async void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            DelayAllowButtons();
             try
             {
                 if (PendingConnection == null)
@@ -264,8 +296,35 @@ namespace MinimalFirewall
             Close();
         }
 
+        // Upstream PR #206 (connection popups only): ignore for a chosen time instead of the default.
+        // The snooze stays in memory, so "until restart" ends when Minimal Firewall exits.
+        private ContextMenuStrip? _ignoreMenu;
+
+        private void SetupIgnoreMenu()
+        {
+            _ignoreMenu = new ContextMenuStrip(components);
+            _ignoreMenu.Items.Add("For 2 minutes").Click += (s, e) => SetIgnore(TimeSpan.FromMinutes(2));
+            _ignoreMenu.Items.Add("For 1 hour").Click += (s, e) => SetIgnore(TimeSpan.FromHours(1));
+            _ignoreMenu.Items.Add("For 8 hours").Click += (s, e) => SetIgnore(TimeSpan.FromHours(8));
+            _ignoreMenu.Items.Add("Until Minimal Firewall restarts").Click += (s, e) => SetIgnore(TimeSpan.FromDays(3650));
+        }
+
+        private void SetIgnore(TimeSpan duration)
+        {
+            Result = NotifierResult.Ignore;
+            TemporaryDuration = duration;
+            DialogResult = DialogResult.Cancel;
+            Close();
+        }
+
         private void IgnoreButton_Click(object sender, EventArgs e)
         {
+            if (_ignoreMenu != null)
+            {
+                _ignoreMenu.Show(ignoreButton, new Point(0, ignoreButton.Height));
+                return;
+            }
+
             Result = NotifierResult.Ignore;
             DialogResult = DialogResult.Cancel;
             Close();

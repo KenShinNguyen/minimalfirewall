@@ -87,6 +87,11 @@ public sealed class WindowsFirewallRuleCreationBackend : IFirewallRuleCreationBa
                 firewallRule.InterfaceTypes = "All";
             }
 
+            if (TryReuseExistingRule(rulesCollection, firewallRule))
+            {
+                return FirewallRuleCreationResult.Success();
+            }
+
             rulesCollection.Add(firewallRule);
             return FirewallRuleCreationResult.Success();
         }
@@ -125,6 +130,45 @@ public sealed class WindowsFirewallRuleCreationBackend : IFirewallRuleCreationBa
                 Marshal.ReleaseComObject(firewallRule);
             }
         }
+    }
+
+    /// <summary>
+    /// Does not add a second copy of a rule that already exists. An identical but disabled
+    /// copy is enabled instead. Returns true when no new rule is needed.
+    /// </summary>
+    private static bool TryReuseExistingRule(INetFwRules rulesCollection, INetFwRule2 candidate)
+    {
+        FirewallRuleSnapshot candidateSnapshot = WindowsFirewallRuleQueryBackend.CreateSnapshot(candidate);
+        FirewallRuleSnapshot disabledCandidate = candidateSnapshot with { IsEnabled = false };
+
+        foreach (INetFwRule2 existingRule in rulesCollection)
+        {
+            try
+            {
+                FirewallRuleSnapshot existing = WindowsFirewallRuleQueryBackend.CreateSnapshot(existingRule);
+                if (existing == candidateSnapshot)
+                {
+                    return true;
+                }
+
+                if (candidateSnapshot.IsEnabled && existing == disabledCandidate)
+                {
+                    existingRule.Enabled = true;
+                    System.Diagnostics.Debug.WriteLine($"[INFO] CreateRule: re-enabled disabled duplicate '{existing.Name}'.");
+                    return true;
+                }
+            }
+            catch (COMException ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[WARN] CreateRule: could not inspect a firewall rule. {ex.Message}");
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(existingRule);
+            }
+        }
+
+        return false;
     }
 
     private static NET_FW_ACTION_ MapAction(FirewallRuleCreationAction action) =>

@@ -204,6 +204,30 @@ public sealed class TrayIconControllerTests
         Assert.Null(notifyIcon.ContextMenuStrip);
     }
 
+    [Fact]
+    public void AllowAllOutboundItem_IsAddedAfterBlockAll_AndRaisesItsHandler()
+    {
+        using var notifyIcon = new NotifyIcon();
+        int clicks = 0;
+        using var controller = new TrayIconController(
+            notifyIcon,
+            SystemIcons.Application,
+            NoopEventHandler,
+            NoopEventHandler,
+            NoopEventHandler,
+            NoopEventHandler,
+            NoopCancelEventHandler,
+            (_, _) => clicks++);
+
+        var items = notifyIcon.ContextMenuStrip!.Items;
+        Assert.Equal(5, items.Count);
+        Assert.Same(items[2], controller.AllowAllOutboundMenuItem);
+        Assert.Equal(TrayIconController.AllowAllOutboundText, items[2].Text);
+
+        ((ToolStripMenuItem)items[2]).PerformClick();
+        Assert.Equal(1, clicks);
+    }
+
     private static TrayIconController CreateController(NotifyIcon notifyIcon)
         => new(
             notifyIcon,

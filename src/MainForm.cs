@@ -810,7 +810,7 @@ namespace MinimalFirewall
                     {
                         PendingConnection = pending,
                         Decision = result.ToString(),
-                        Duration = (result == NotifierForm.NotifierResult.TemporaryAllow) ?
+                        Duration = (result is NotifierForm.NotifierResult.TemporaryAllow or NotifierForm.NotifierResult.Ignore) ?
                                    notifier.TemporaryDuration : default,
                         TrustPublisher = notifier.TrustPublisher
                     };
@@ -890,8 +890,23 @@ namespace MinimalFirewall
                 ToggleBlockAllTrayMenuItem_Click,
                 ShowWindow,
                 ExitApplication,
-                TrayContextMenu_Opening);
+                TrayContextMenu_Opening,
+                AllowAllOutboundTrayMenuItem_Click);
             lockdownTrayMenuItem = _trayIconController.LockdownMenuItem;
+        }
+
+        // Upstream PR #189, for installers and updaters: the temporary rule removes itself,
+        // so Lockdown comes back on its own.
+        private void AllowAllOutboundTrayMenuItem_Click(object? sender, EventArgs e)
+        {
+            if (_actionsService.CreateTemporaryAllowAllOutbound(TimeSpan.FromMinutes(5)))
+            {
+                notifyIcon?.ShowBalloonTip(
+                    5000,
+                    "Allow All Outbound",
+                    "All outbound traffic is allowed for 5 minutes. Explicit block rules still apply.",
+                    ToolTipIcon.Info);
+            }
         }
 
         private void ToggleLockdownTrayMenuItem_Click(object? sender, EventArgs e)
@@ -955,6 +970,42 @@ namespace MinimalFirewall
             Application.Exit();
         }
 
+        private bool _lockdownExitConfirmed;
+
+        // Lockdown sets Windows' default outbound action to Block, which persists after exit.
+        // Without the app no prompt appears, so unknown apps lose network access silently (upstream #212).
+        private bool ConfirmExitWithLockdown(CloseReason reason)
+        {
+            if (_lockdownExitConfirmed ||
+                (reason != CloseReason.UserClosing && reason != CloseReason.ApplicationExitCall) ||
+                !MainViewModel.IsLockedDown)
+            {
+                return true;
+            }
+
+            var result = Messenger.MessageBox(
+                "Lockdown Mode is still active.\n\n" +
+                "After exit, Windows keeps blocking outbound connections for apps without an allow rule, " +
+                "and no prompt will appear.\n\n" +
+                "Yes: disable Lockdown and exit.\nNo: keep Lockdown and exit.\nCancel: keep Minimal Firewall running.",
+                "Exit Minimal Firewall",
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Warning);
+
+            if (result == DialogResult.Cancel)
+            {
+                return false;
+            }
+
+            if (result == DialogResult.Yes)
+            {
+                _mainViewModel.ToggleLockdownMode();
+            }
+
+            _lockdownExitConfirmed = true;
+            return true;
+        }
+
         private void MainForm_FormClosing(object? sender, FormClosingEventArgs e)
         {
             WindowCloseAction closeAction = _windowLifecycleController?.DecideCloseAction(e.CloseReason)
@@ -982,6 +1033,15 @@ namespace MinimalFirewall
             }
             else
             {
+                if (!ConfirmExitWithLockdown(e.CloseReason))
+                {
+                    e.Cancel = true;
+                    return;
+                }
+
+                // The allow-all rule's removal timer only runs while the app does.
+                _actionsService.RemoveTemporaryAllowAllRules();
+
                 _scanCts?.Cancel();
                 foreach (var timer in _tabUnloadTimers.Values)
                 {
@@ -1308,7 +1368,7 @@ namespace MinimalFirewall
 
             try
             {
-                BeginInvoke(new Action(() =>
+                BeginInvokeIfAlive(new Action(() =>
                 {
                     if (IsDisposed)
                     {
@@ -1348,7 +1408,6 @@ namespace MinimalFirewall
                             break;
                     }
 
-                    GC.Collect();
                     if (_tabUnloadTimers.TryGetValue(tabName, out var timer))
                     {
                         timer.Dispose();
@@ -1362,6 +1421,24 @@ namespace MinimalFirewall
             }
         }
 
+
+        // Called from thread-pool timers: the form may be closing or already disposed.
+        private void BeginInvokeIfAlive(Action action)
+        {
+            if (IsDisposed || !IsHandleCreated)
+            {
+                return;
+            }
+
+            try
+            {
+                BeginInvoke(action);
+            }
+            catch (InvalidOperationException)
+            {
+                // Handle destroyed between the check and the call (includes ObjectDisposedException).
+            }
+        }
 
         private async void RescanButton_Click(object? sender, EventArgs e)
         {
