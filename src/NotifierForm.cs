@@ -52,13 +52,14 @@ namespace MinimalFirewall
         public NotifierForm(FirewallRuleChange rule, bool isDarkMode)
         {
             InitializeComponent();
+            ApplyAppIdentity();
             RuleChange = rule;
 
             
             ApplyThemeStyles(isDarkMode);
 
             string appName = string.IsNullOrEmpty(rule.ApplicationName) ? rule.Name : Path.GetFileName(rule.ApplicationName);
-            Text = "New Firewall Rule Detected";
+            Text = AppTitlePrefix + "New Firewall Rule Detected";
             string actionText = rule.Rule.Status.Equals("Allow", StringComparison.OrdinalIgnoreCase) ? "allow" : "block";
             infoLabel.Text = $"An application just created a firewall rule to {actionText} traffic:";
             pathLabel.Text = string.IsNullOrEmpty(rule.ApplicationName) ? $"Rule Name: {rule.Name}" : rule.ApplicationName;
@@ -74,12 +75,13 @@ namespace MinimalFirewall
         public NotifierForm(PendingConnectionViewModel pending, bool isDarkMode)
         {
             InitializeComponent();
+            ApplyAppIdentity();
             PendingConnection = pending;
 
             ApplyThemeStyles(isDarkMode);
 
             string appName = string.IsNullOrEmpty(pending.ServiceName) ? pending.FileName : $"{pending.FileName} ({pending.ServiceName})";
-            Text = "Connection Blocked";
+            Text = AppTitlePrefix + "Connection Blocked";
             infoLabel.Text = $"Blocked a {pending.Direction} connection for:";
             appNameLabel.Text = appName;
             pathLabel.Text = pending.AppPath;
@@ -251,6 +253,20 @@ namespace MinimalFirewall
             tempAllowContextMenu.Items.Add("For 1 hour").Click += (s, e) => SetTemporaryAllow(TimeSpan.FromHours(1));
             tempAllowContextMenu.Items.Add("For 3 hours").Click += (s, e) => SetTemporaryAllow(TimeSpan.FromHours(3));
             tempAllowContextMenu.Items.Add("For 8 hours").Click += (s, e) => SetTemporaryAllow(TimeSpan.FromHours(8));
+        }
+
+        // Upstream PR #192: every alert carries the app name and icon so users can tell it apart
+        // from a look-alike window.
+        internal const string AppTitlePrefix = "Minimal Firewall - ";
+        private static readonly Lazy<Icon?> _appIcon = new(() => Environment.ProcessPath is string path ? Icon.ExtractAssociatedIcon(path) : null);
+
+        private void ApplyAppIdentity()
+        {
+            ShowIcon = true;
+            if (_appIcon.Value is Icon icon)
+            {
+                Icon = icon;
+            }
         }
 
         private void SetTemporaryAllow(TimeSpan duration)
