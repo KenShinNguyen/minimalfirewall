@@ -29,6 +29,33 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
 
     private static readonly Type? FwPolicyType = Type.GetTypeFromProgID("HNetCfg.FwPolicy2");
 
+    public int GetActiveProfileTypes()
+    {
+        if (FwPolicyType == null)
+        {
+            return 0;
+        }
+
+        INetFwPolicy2? firewallPolicy = null;
+        try
+        {
+            firewallPolicy = Activator.CreateInstance(FwPolicyType) as INetFwPolicy2;
+            return firewallPolicy?.CurrentProfileTypes ?? 0;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Debug.WriteLine($"[WARN] GetActiveProfileTypes failed: {ex.Message}");
+            return 0;
+        }
+        finally
+        {
+            if (firewallPolicy != null)
+            {
+                Marshal.ReleaseComObject(firewallPolicy);
+            }
+        }
+    }
+
     public FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>> GetMfwRules()
         => Execute("query Minimal Firewall rules", () =>
         {

@@ -24,7 +24,6 @@ namespace MinimalFirewall
         private const string ServicesCacheKey = "ServicesList";
         private const string MfwRulesCacheKey = "MfwRulesList";
         private const string AggregatedRulesCacheKey = "AggregatedRulesList";
-        private static readonly char[] _separators = [',', ' '];
 
         public void ClearAggregatedRulesCache()
         {
@@ -448,90 +447,26 @@ namespace MinimalFirewall
 
         private static string GetStr(string? val, string def) => string.IsNullOrEmpty(val) ? def : val;
 
-        public async Task<MfwRuleStatus> CheckMfwRuleStatusAsync(string appPath, string serviceName, string direction)
+        /// <summary>
+        /// Whether an existing rule provably covers a blocked connection (upstream PR #201).
+        /// See <see cref="BlockedConnectionRuleMatcher"/>.
+        /// </summary>
+        public async Task<MfwRuleStatus> CheckMfwRuleStatusAsync(PendingConnectionViewModel pending)
         {
-            if (!Enum.TryParse<Directions>(direction, true, out var dirEnum))
-            {
-                return MfwRuleStatus.None;
-            }
+            ArgumentNullException.ThrowIfNull(pending);
 
-            string normalizedAppPath = string.IsNullOrEmpty(appPath) ? string.Empty : PathResolver.NormalizePath(appPath);
-            var serviceNamesSet = string.IsNullOrEmpty(serviceName)
-                 ? null
-                : new HashSet<string>(serviceName.Split(_separators, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
-
-            var mfwRules = await GetMfwRulesAsync(CancellationToken.None);
-
-            if (mfwRules == null)
+            var rules = await GetMfwRulesAsync(CancellationToken.None);
+            if (rules == null)
             {
                 Debug.WriteLine("[ERROR] CheckMfwRuleStatus: GetMfwRulesAsync() returned null unexpectedly.");
                 return MfwRuleStatus.None;
             }
 
-            bool foundAllow = false;
-            bool foundBlock = false;
-
-            bool eventHasService = serviceNamesSet != null && serviceNamesSet.Count > 0;
-            bool eventHasApp = !string.IsNullOrEmpty(normalizedAppPath);
-
-            foreach (var rule in mfwRules)
-            {
-                if (rule == null)
-                {
-                    continue;
-                }
-
-                if (!rule.Direction.HasFlag(dirEnum))
-                {
-                    continue;
-                }
-
-                bool ruleHasService = !string.IsNullOrEmpty(rule.ServiceName) && rule.ServiceName != "*";
-                bool ruleHasApp = !string.IsNullOrEmpty(rule.ApplicationName) && rule.ApplicationName != "*";
-
-                bool match = false;
-
-                if (eventHasService)
-                {
-                    if (ruleHasService && serviceNamesSet!.Contains(rule.ServiceName))
-                    {
-                        match = !ruleHasApp || (eventHasApp && string.Equals(rule.ApplicationName, normalizedAppPath, StringComparison.OrdinalIgnoreCase));
-                    }
-                }
-                else if (!ruleHasService && ruleHasApp && eventHasApp)
-                {
-                    match = string.Equals(rule.ApplicationName, normalizedAppPath, StringComparison.OrdinalIgnoreCase);
-                }
-
-                if (match)
-                {
-                    if (rule.Status == "Allow")
-                    {
-                        foundAllow = true;
-                    }
-                    else if (rule.Status == "Block")
-                    {
-                        foundBlock = true;
-                    }
-
-                    if (foundBlock)
-                    {
-                        break;
-                    }
-                }
-            }
-
-            if (foundBlock)
-            {
-                return MfwRuleStatus.MfwBlock;
-            }
-
-            if (foundAllow)
-            {
-                return MfwRuleStatus.MfwAllow;
-            }
-
-            return MfwRuleStatus.None;
+            return BlockedConnectionRuleMatcher.Evaluate(
+                rules,
+                pending,
+                _ruleQueryBackend.GetActiveProfileTypes,
+                BlockedConnectionRuleMatcher.IsOnLocalSubnet);
         }
 
         public void ClearCaches()

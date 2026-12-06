@@ -73,6 +73,13 @@ public interface IFirewallRuleQueryBackend
 
     /// <summary>Returns rule names matching an application path and direction without exposing COM types.</summary>
     FirewallRuleQueryResult<IReadOnlyList<string>> GetRuleNamesByPathAndDirection(string appPath, Directions direction);
+
+    /// <summary>
+    /// Bitmask of the currently active firewall profiles (Domain = 1, Private = 2, Public = 4).
+    /// Returns 0 when the profiles are unknown; callers must then treat profile-specific
+    /// rules as unproven.
+    /// </summary>
+    int GetActiveProfileTypes() => 0;
 }
 
 public static class MfwRuleGroups
