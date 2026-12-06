@@ -25,6 +25,30 @@ public sealed class WindowLifecycleControllerTests
     }
 
     [Theory]
+    [InlineData(true, CloseReason.WindowsShutDown, WindowCloseAction.AllowWindowsShutdown)]
+    [InlineData(false, CloseReason.WindowsShutDown, WindowCloseAction.AllowWindowsShutdown)]
+    [InlineData(true, CloseReason.UserClosing, WindowCloseAction.HideToTray)]
+    [InlineData(false, CloseReason.UserClosing, WindowCloseAction.ExitApplication)]
+    [InlineData(true, CloseReason.ApplicationExitCall, WindowCloseAction.ExitApplication)]
+    [InlineData(true, CloseReason.TaskManagerClosing, WindowCloseAction.ExitApplication)]
+    public void DecideCloseAction_NeverInterceptsWindowsShutdown(
+        bool closeToTray,
+        CloseReason closeReason,
+        WindowCloseAction expected)
+    {
+        WindowCloseAction actual = WindowLifecycleController.DecideCloseAction(closeToTray, closeReason);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void IsSessionEnding_FalseWhenShutdownWasCancelled()
+    {
+        Assert.False(WindowLifecycleController.IsSessionEnding(IntPtr.Zero));
+        Assert.True(WindowLifecycleController.IsSessionEnding(new IntPtr(1)));
+    }
+
+    [Theory]
     [InlineData(FormWindowState.Minimized, FormWindowState.Normal)]
     [InlineData(FormWindowState.Normal, FormWindowState.Normal)]
     [InlineData(FormWindowState.Maximized, FormWindowState.Maximized)]
