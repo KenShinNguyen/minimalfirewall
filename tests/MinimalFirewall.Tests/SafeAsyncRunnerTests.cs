@@ -42,7 +42,7 @@ public sealed class SafeAsyncRunnerTests
             "Operation",
             (_, _) => called = true);
 
-        await Task.Delay(50);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
         completed.TrySetResult();
         await completed.Task;
         Assert.False(called);
@@ -61,21 +61,21 @@ public sealed class SafeAsyncRunnerTests
             async () => { Interlocked.Increment(ref executions); await release.Task; },
             logger, "Test", "Background", gate);
 
-        await Task.Delay(50);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
         SafeAsyncRunner.RunBackground(
             () => { Interlocked.Increment(ref executions); return Task.CompletedTask; },
             logger, "Test", "Background", gate);
 
         Assert.Equal(1, executions);
         release.TrySetResult();
-        await Task.Delay(50);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.False(gate.IsInFlight);
 
         SafeAsyncRunner.RunBackground(
             () => { Interlocked.Increment(ref executions); return Task.CompletedTask; },
             logger, "Test", "Background", gate);
 
-        await Task.Delay(50);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.Equal(2, executions);
     }
 
