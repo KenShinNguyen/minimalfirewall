@@ -78,7 +78,7 @@ namespace MinimalFirewall
             ApplyThemeToControls();
 
             dashboardDataGridView.AllowUserToOrderColumns = true;
-            DataGridViewHelper.RestoreColumnSettings(dashboardDataGridView, _appSettings.DashboardColumns);
+            DataGridViewHelper.RestoreColumnSettings(dashboardDataGridView, _appSettings.DashboardColumns, _appSettings);
 
             dashboardDataGridView.ColumnDisplayIndexChanged += (s, e) => DataGridViewHelper.SaveColumnSettings(dashboardDataGridView, _appSettings.DashboardColumns, _appSettings);
             dashboardDataGridView.ColumnWidthChanged += (s, e) => DataGridViewHelper.SaveColumnSettings(dashboardDataGridView, _appSettings.DashboardColumns, _appSettings);
@@ -179,7 +179,7 @@ namespace MinimalFirewall
 
         public void SetIconColumnVisibility(bool visible)
         {
-            dashIconColumn?.Visible = visible;
+            dashIconColumn?.Visible = visible && DataGridViewHelper.IsColumnVisible(_appSettings?.DashboardColumns, "dashIconColumn");
         }
 
         // Upstream PR #193: an empty grid looked broken; explain what the Dashboard is for until something is pending.

@@ -175,7 +175,7 @@ namespace MinimalFirewall
             rulesControl1.Initialize(_mainViewModel, _actionsService, _wildcardRuleService, _backgroundTaskService, _iconService, _appSettings, appIconList);
             wildcardRulesControl1.Initialize(_wildcardRuleService, _backgroundTaskService, _appSettings);
             auditControl1.Initialize(_mainViewModel, _firewallSentryService, _appSettings);
-            groupsControl1.Initialize(_groupManager, _backgroundTaskService);
+            groupsControl1.Initialize(_groupManager, _backgroundTaskService, _appSettings);
             applicationsControl1.Initialize(_mainViewModel, _appSettings, _iconService, _actionsService, _backgroundTaskService);
             liveConnectionsControl1.Initialize(_mainViewModel.TrafficMonitorViewModel, _appSettings, _iconService, _backgroundTaskService, _actionsService);
 

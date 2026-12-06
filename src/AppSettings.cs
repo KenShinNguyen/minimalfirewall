@@ -13,6 +13,7 @@ namespace MinimalFirewall
     {
         public int DisplayIndex { get; set; }
         public int Width { get; set; }
+        public bool Visible { get; set; } = true;
     }
 
     public class AppSettings : INotifyPropertyChanged
@@ -57,6 +58,8 @@ namespace MinimalFirewall
         private System.Collections.Generic.Dictionary<string, ColumnState>? _applicationsColumns = [];
         private System.Collections.Generic.Dictionary<string, ColumnState>? _applicationRulesColumns = [];
         private System.Collections.Generic.Dictionary<string, ColumnState>? _applicationAttemptsColumns = [];
+        private System.Collections.Generic.Dictionary<string, ColumnState>? _groupsColumns = [];
+        private System.Collections.Generic.Dictionary<string, ColumnState>? _wildcardColumns = [];
         private string _searchEngine = "Google";
         private List<string> _autoAllowExclusions =
         [
@@ -118,6 +121,8 @@ namespace MinimalFirewall
         public System.Collections.Generic.Dictionary<string, ColumnState> ApplicationsColumns { get => _applicationsColumns ??= []; set => SetField(ref _applicationsColumns, value); }
         public System.Collections.Generic.Dictionary<string, ColumnState> ApplicationRulesColumns { get => _applicationRulesColumns ??= []; set => SetField(ref _applicationRulesColumns, value); }
         public System.Collections.Generic.Dictionary<string, ColumnState> ApplicationAttemptsColumns { get => _applicationAttemptsColumns ??= []; set => SetField(ref _applicationAttemptsColumns, value); }
+        public System.Collections.Generic.Dictionary<string, ColumnState> GroupsColumns { get => _groupsColumns ??= []; set => SetField(ref _groupsColumns, value); }
+        public System.Collections.Generic.Dictionary<string, ColumnState> WildcardColumns { get => _wildcardColumns ??= []; set => SetField(ref _wildcardColumns, value); }
 
         /// <summary>Web search engine for "Search online": Google, Bing or DuckDuckGo.</summary>
         public string SearchEngine { get => _searchEngine; set => SetField(ref _searchEngine, value); }

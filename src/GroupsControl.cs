@@ -30,13 +30,16 @@ namespace MinimalFirewall
 
         }
 
-        public void Initialize(FirewallGroupManager groupManager, BackgroundFirewallTaskService backgroundTaskService)
+        public void Initialize(FirewallGroupManager groupManager, BackgroundFirewallTaskService backgroundTaskService, AppSettings appSettings)
         {
             _groupManager = groupManager;
             _backgroundTaskService = backgroundTaskService;
 
             groupsDataGridView.AutoGenerateColumns = false;
             groupsDataGridView.DataSource = _bindingSource;
+            DataGridViewHelper.RestoreColumnSettings(groupsDataGridView, appSettings.GroupsColumns, appSettings);
+            groupsDataGridView.ColumnDisplayIndexChanged += (s, e) => DataGridViewHelper.SaveColumnSettings(groupsDataGridView, appSettings.GroupsColumns, appSettings);
+            groupsDataGridView.ColumnWidthChanged += (s, e) => DataGridViewHelper.SaveColumnSettings(groupsDataGridView, appSettings.GroupsColumns, appSettings);
         }
 
         

@@ -27,6 +27,9 @@ namespace MinimalFirewall
             _wildcardRuleService = wildcardRuleService;
             _backgroundTaskService = backgroundTaskService;
             _appSettings = appSettings;
+            DataGridViewHelper.RestoreColumnSettings(wildcardDataGridView, appSettings.WildcardColumns, appSettings);
+            wildcardDataGridView.ColumnDisplayIndexChanged += (s, e) => DataGridViewHelper.SaveColumnSettings(wildcardDataGridView, appSettings.WildcardColumns, appSettings);
+            wildcardDataGridView.ColumnWidthChanged += (s, e) => DataGridViewHelper.SaveColumnSettings(wildcardDataGridView, appSettings.WildcardColumns, appSettings);
         }
 
         public void LoadRules()
