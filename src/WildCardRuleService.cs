@@ -50,7 +50,9 @@ namespace MinimalFirewall
             _lock.EnterWriteLock();
             try
             {
-                if (_rules.Any(existing => RulesEqual(existing, rule)))
+                // One definition per folder and program: an Allow and a Block for the same programs would
+                // conflict, and only the first match would ever apply.
+                if (_rules.Any(existing => SameTarget(existing, rule)))
                 {
                     return;
                 }
@@ -86,7 +88,7 @@ namespace MinimalFirewall
 
                 if (_rules.Any(rule =>
                         !ReferenceEquals(rule, storedRule) &&
-                        RulesEqual(rule, newRule)))
+                        SameTarget(rule, newRule)))
                 {
                     return;
                 }
@@ -288,6 +290,16 @@ namespace MinimalFirewall
 
             return folder;
         }
+
+        private static bool SameTarget(WildcardRule left, WildcardRule right) =>
+            string.Equals(
+                PathResolver.NormalizePath(left.FolderPath).TrimEnd('\\', '/'),
+                PathResolver.NormalizePath(right.FolderPath).TrimEnd('\\', '/'),
+                StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(
+                string.IsNullOrWhiteSpace(left.ExeName) ? "*" : left.ExeName.Trim(),
+                string.IsNullOrWhiteSpace(right.ExeName) ? "*" : right.ExeName.Trim(),
+                StringComparison.OrdinalIgnoreCase);
 
         internal static bool RulesEqual(
             WildcardRule left,
