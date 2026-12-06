@@ -175,7 +175,7 @@ public sealed class RuleCommandCoordinatorTests
             string.Empty);
         coordinator.EnqueueApplyApplicationRule(appPath, "Allow Outbound");
 
-        await backgroundTasks.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        await backgroundTasks.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
         Assert.Contains(
             scope.Backend.Rules,

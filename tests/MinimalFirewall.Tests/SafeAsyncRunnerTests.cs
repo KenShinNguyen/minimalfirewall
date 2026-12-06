@@ -21,7 +21,7 @@ public sealed class SafeAsyncRunnerTests
             "Operation",
             (id, ex) => completion.TrySetResult((id, ex)));
 
-        var result = await completion.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var result = await completion.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
         Assert.StartsWith("ERR-", result.Id);
         Assert.Equal("boom", result.Error.Message);
         var entry = Assert.Single(logger.Errors);

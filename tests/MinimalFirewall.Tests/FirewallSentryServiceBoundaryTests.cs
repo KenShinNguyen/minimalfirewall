@@ -18,7 +18,7 @@ public sealed class FirewallSentryServiceBoundaryTests
         };
         var sentry = new FirewallSentryService(backend);
 
-        var changes = sentry.CheckForChanges();
+        var changes = sentry.CheckForChanges(token: TestContext.Current.CancellationToken);
 
         Assert.Single(changes);
         Assert.Equal("Foreign Rule", changes[0].Rule.Name);
@@ -38,11 +38,11 @@ public sealed class FirewallSentryServiceBoundaryTests
         };
         var sentry = new FirewallSentryService(backend);
 
-        sentry.CheckForChanges();
+        sentry.CheckForChanges(token: TestContext.Current.CancellationToken);
 
         InvokeChangeEvent(sentry, "Changed Rule", ChangeType.Modified);
 
-        var changes = sentry.CheckForChanges();
+        var changes = sentry.CheckForChanges(token: TestContext.Current.CancellationToken);
 
         Assert.Single(changes);
         Assert.Equal("Changed Rule", changes[0].Rule.Name);
@@ -56,10 +56,10 @@ public sealed class FirewallSentryServiceBoundaryTests
         var backend = new RecordingObservationBackend();
         var sentry = new FirewallSentryService(backend);
 
-        sentry.CheckForChanges();
+        sentry.CheckForChanges(token: TestContext.Current.CancellationToken);
         InvokeChangeEvent(sentry, "Deleted Rule", ChangeType.Deleted);
 
-        var changes = sentry.CheckForChanges();
+        var changes = sentry.CheckForChanges(token: TestContext.Current.CancellationToken);
 
         Assert.Single(changes);
         Assert.Equal(ChangeType.Deleted, changes[0].Type);
@@ -73,10 +73,10 @@ public sealed class FirewallSentryServiceBoundaryTests
         var backend = new RecordingObservationBackend();
         var sentry = new FirewallSentryService(backend);
 
-        sentry.CheckForChanges();
+        sentry.CheckForChanges(token: TestContext.Current.CancellationToken);
         InvokeChangeEvent(sentry, "Missing Rule", ChangeType.Modified);
 
-        var changes = sentry.CheckForChanges();
+        var changes = sentry.CheckForChanges(token: TestContext.Current.CancellationToken);
 
         Assert.Empty(changes);
         Assert.Equal(["Missing Rule"], backend.Lookups);

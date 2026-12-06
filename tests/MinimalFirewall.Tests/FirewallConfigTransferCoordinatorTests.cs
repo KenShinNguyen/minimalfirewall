@@ -105,11 +105,11 @@ public sealed class FirewallConfigTransferCoordinatorTests : IDisposable
     public async Task ReadImportPreviewAsync_RejectsFilesAboveConfiguredLimit()
     {
         string path = Path.Combine(_directory, "oversized.json");
-        await File.WriteAllTextAsync(path, new string('x', 33));
+        await File.WriteAllTextAsync(path, new string('x', 33), TestContext.Current.CancellationToken);
         var coordinator = new FirewallConfigTransferCoordinator(maximumImportFileBytes: 32);
 
         await Assert.ThrowsAsync<InvalidDataException>(
-            () => coordinator.ReadImportPreviewAsync(path));
+            () => coordinator.ReadImportPreviewAsync(path, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -141,9 +141,10 @@ public sealed class FirewallConfigTransferCoordinatorTests : IDisposable
         };
         await File.WriteAllTextAsync(
             path,
-            JsonSerializer.Serialize(container, ExportContainerJsonContext.Default.ExportContainer));
+            JsonSerializer.Serialize(container, ExportContainerJsonContext.Default.ExportContainer),
+            TestContext.Current.CancellationToken);
 
-        var preview = await new FirewallConfigTransferCoordinator().ReadImportPreviewAsync(path);
+        var preview = await new FirewallConfigTransferCoordinator().ReadImportPreviewAsync(path, TestContext.Current.CancellationToken);
 
         Assert.Equal(Path.GetFullPath(path), preview.FullPath);
         Assert.Equal(1, preview.AdvancedRuleCount);
@@ -155,15 +156,16 @@ public sealed class FirewallConfigTransferCoordinatorTests : IDisposable
     public async Task ExportAsync_WhenSerializationFails_PreservesExistingDestination()
     {
         string path = Path.Combine(_directory, "existing.json");
-        await File.WriteAllTextAsync(path, "previous-good-backup");
+        await File.WriteAllTextAsync(path, "previous-good-backup", TestContext.Current.CancellationToken);
         var coordinator = new FirewallConfigTransferCoordinator();
 
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => coordinator.ExportAsync(
                 path,
-                () => throw new InvalidOperationException("serializer failed")));
+                () => throw new InvalidOperationException("serializer failed"),
+                TestContext.Current.CancellationToken));
 
-        Assert.Equal("previous-good-backup", await File.ReadAllTextAsync(path));
+        Assert.Equal("previous-good-backup", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
         Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
     }
 
@@ -171,12 +173,12 @@ public sealed class FirewallConfigTransferCoordinatorTests : IDisposable
     public async Task ExportAsync_ReplacesDestinationOnlyAfterCompleteTemporaryWrite()
     {
         string path = Path.Combine(_directory, "backup.json");
-        await File.WriteAllTextAsync(path, "old");
+        await File.WriteAllTextAsync(path, "old", TestContext.Current.CancellationToken);
         var coordinator = new FirewallConfigTransferCoordinator();
 
-        await coordinator.ExportAsync(path, () => Task.FromResult("{\"ExportDate\":\"2026-11-25T00:00:00Z\"}"));
+        await coordinator.ExportAsync(path, () => Task.FromResult("{\"ExportDate\":\"2026-11-25T00:00:00Z\"}"), TestContext.Current.CancellationToken);
 
-        Assert.Contains("ExportDate", await File.ReadAllTextAsync(path));
+        Assert.Contains("ExportDate", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
         Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
     }
 
