@@ -176,7 +176,7 @@ namespace MinimalFirewall
             instructionLabel.Name = "instructionLabel";
             instructionLabel.Size = new Size(241, 15);
             instructionLabel.TabIndex = 2;
-            instructionLabel.Text = "Press the lock key to initiate firewall defense.";
+            instructionLabel.Text = "Lockdown is off: all outbound traffic is allowed. Press the lock key to block unknown programs and review them here.";
             // 
             // dashboardControl1
             // 
@@ -414,6 +414,7 @@ namespace MinimalFirewall
             AutoScaleDimensions = new SizeF(7F, 16F);
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(1000, 747);
+            MinimumSize = new Size(820, 560);
             Controls.Add(rescanButton);
             Controls.Add(lockdownButton);
             Controls.Add(mainTabControl);

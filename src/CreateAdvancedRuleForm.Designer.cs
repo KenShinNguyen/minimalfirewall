@@ -258,6 +258,7 @@ namespace MinimalFirewall
             bothDirRadioButton.Size = new Size(53, 20);
             bothDirRadioButton.TabIndex = 2;
             bothDirRadioButton.Text = "Both";
+            toolTip1.SetToolTip(bothDirRadioButton, "Creates separate inbound and outbound rules. Not available when editing an existing rule.");
             bothDirRadioButton.UseVisualStyleBackColor = true;
             // 
             // outboundRadioButton

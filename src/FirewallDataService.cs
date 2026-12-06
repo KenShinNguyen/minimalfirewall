@@ -2,7 +2,6 @@ using System.IO;
 using System.Linq;
 using MinimalFirewall.TypedObjects;
 using System.Collections.Generic;
-using Microsoft.Extensions.Caching.Memory;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Diagnostics;
@@ -20,7 +19,7 @@ namespace MinimalFirewall
         private readonly UwpService _uwpService = uwpService;
         private readonly RuleTimestampService _ruleTimestampService = ruleTimestampService;
         private readonly IFirewallRuleQueryBackend _ruleQueryBackend = ruleQueryBackend;
-        private readonly MemoryCache _localCache = new(new MemoryCacheOptions());
+        private readonly SlidingCache _localCache = new();
         private const string ServicesCacheKey = "ServicesList";
         private const string MfwRulesCacheKey = "MfwRulesList";
         private const string AggregatedRulesCacheKey = "AggregatedRulesList";
@@ -44,9 +43,7 @@ namespace MinimalFirewall
             }
 
             services = SystemDiscoveryService.GetServicesWithExePaths();
-            var cacheOptions = new MemoryCacheEntryOptions()
-                 .SetSlidingExpiration(TimeSpan.FromMinutes(10));
-            _localCache.Set(ServicesCacheKey, services, cacheOptions);
+            _localCache.Set(ServicesCacheKey, services, TimeSpan.FromMinutes(10));
             return services;
         }
 
@@ -182,9 +179,7 @@ namespace MinimalFirewall
             // a transient Windows Firewall failure must be retried on the next request.
             if (fetchResult.Succeeded && !token.IsCancellationRequested)
             {
-                var cacheOptions = new MemoryCacheEntryOptions()
-                    .SetSlidingExpiration(TimeSpan.FromMinutes(10));
-                _localCache.Set(MfwRulesCacheKey, fetchResult.Rules, cacheOptions);
+                _localCache.Set(MfwRulesCacheKey, fetchResult.Rules, TimeSpan.FromMinutes(10));
             }
 
             return fetchResult.Rules;
@@ -324,8 +319,7 @@ namespace MinimalFirewall
                 return [];
             }
 
-            var cacheEntryOptions = new MemoryCacheEntryOptions().SetSlidingExpiration(TimeSpan.FromMinutes(5));
-            _localCache.Set(AggregatedRulesCacheKey, aggregatedRules, cacheEntryOptions);
+            _localCache.Set(AggregatedRulesCacheKey, aggregatedRules, TimeSpan.FromMinutes(5));
 
             return aggregatedRules;
         }

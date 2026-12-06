@@ -77,7 +77,7 @@ namespace MinimalFirewall
             ApplySearchFilter();
 
             systemChangesDataGridView.AllowUserToOrderColumns = true;
-            DataGridViewHelper.RestoreColumnSettings(systemChangesDataGridView, _appSettings.AuditColumns);
+            DataGridViewHelper.RestoreColumnSettings(systemChangesDataGridView, _appSettings.AuditColumns, _appSettings);
 
             systemChangesDataGridView.ColumnDisplayIndexChanged += (s, e) => DataGridViewHelper.SaveColumnSettings(systemChangesDataGridView, _appSettings.AuditColumns, _appSettings);
             systemChangesDataGridView.ColumnWidthChanged += (s, e) => DataGridViewHelper.SaveColumnSettings(systemChangesDataGridView, _appSettings.AuditColumns, _appSettings);

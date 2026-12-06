@@ -49,6 +49,9 @@ namespace MinimalFirewall
             if (dashIconColumn != null) dashIconColumn.DefaultCellStyle.NullValue = new Bitmap(1, 1);
             _bindingSource = new BindingSource { DataSource = _viewModel.PendingConnections };
             dashboardDataGridView.DataSource = _bindingSource;
+            dashboardDataGridView.Paint += DashboardDataGridView_PaintEmptyState;
+            // Centered text must be redrawn in full when the grid resizes.
+            dashboardDataGridView.Resize += (_, _) => { if (dashboardDataGridView.Rows.Count == 0) dashboardDataGridView.Invalidate(); };
 
             _viewModel.PendingConnections.CollectionChanged += PendingConnections_CollectionChanged;
             LoadDashboardItems();
@@ -75,7 +78,7 @@ namespace MinimalFirewall
             ApplyThemeToControls();
 
             dashboardDataGridView.AllowUserToOrderColumns = true;
-            DataGridViewHelper.RestoreColumnSettings(dashboardDataGridView, _appSettings.DashboardColumns);
+            DataGridViewHelper.RestoreColumnSettings(dashboardDataGridView, _appSettings.DashboardColumns, _appSettings);
 
             dashboardDataGridView.ColumnDisplayIndexChanged += (s, e) => DataGridViewHelper.SaveColumnSettings(dashboardDataGridView, _appSettings.DashboardColumns, _appSettings);
             dashboardDataGridView.ColumnWidthChanged += (s, e) => DataGridViewHelper.SaveColumnSettings(dashboardDataGridView, _appSettings.DashboardColumns, _appSettings);
@@ -176,7 +179,27 @@ namespace MinimalFirewall
 
         public void SetIconColumnVisibility(bool visible)
         {
-            dashIconColumn?.Visible = visible;
+            dashIconColumn?.Visible = visible && DataGridViewHelper.IsColumnVisible(_appSettings?.DashboardColumns, "dashIconColumn");
+        }
+
+        // Upstream PR #193: an empty grid looked broken; explain what the Dashboard is for until something is pending.
+        internal static string EmptyStateMessage(bool popupsEnabled) =>
+            "No blocked connections are waiting for a decision.\n\n" +
+            (popupsEnabled
+                ? "Blocked programs get a popup. Popups you close without choosing are listed here."
+                : "Popups are off: every blocked program is listed here to allow, block or ignore.");
+
+        private void DashboardDataGridView_PaintEmptyState(object? sender, PaintEventArgs e)
+        {
+            if (dashboardDataGridView.Rows.Count > 0)
+            {
+                return;
+            }
+
+            int top = dashboardDataGridView.ColumnHeadersVisible ? dashboardDataGridView.ColumnHeadersHeight : 0;
+            var bounds = new Rectangle(16, top + 16, dashboardDataGridView.ClientSize.Width - 32, dashboardDataGridView.ClientSize.Height - top - 32);
+            TextRenderer.DrawText(e.Graphics, EmptyStateMessage(_appSettings.IsPopupsEnabled), dashboardDataGridView.Font, bounds,
+                Theme.Colors.TextInactive, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak);
         }
 
         private void PendingConnections_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)

@@ -454,7 +454,7 @@ public sealed class ApplicationsControl : UserControl
             return;
         }
 
-        _applications.Columns["Icon"]!.Visible = _settings.ShowAppIcons;
+        _applications.Columns["Icon"]!.Visible = DataGridViewHelper.IsIconColumnVisible(_settings, _settings.ApplicationsColumns, "Icon");
 
         var entries = ApplicationEntry.Build(
                 _snapshots,
@@ -476,7 +476,7 @@ public sealed class ApplicationsControl : UserControl
             (_attempts, settings.ApplicationAttemptsColumns)
         })
         {
-            DataGridViewHelper.RestoreColumnSettings(grid, columns);
+            DataGridViewHelper.RestoreColumnSettings(grid, columns, settings);
             grid.ColumnWidthChanged += (_, _) => DataGridViewHelper.SaveColumnSettings(grid, columns, settings);
             grid.ColumnDisplayIndexChanged += (_, _) => DataGridViewHelper.SaveColumnSettings(grid, columns, settings);
         }
