@@ -391,6 +391,21 @@ namespace MinimalFirewall
             string action) =>
             ApplicationRules.PreviewReplacement(appPath, directions, action);
 
+        /// <summary>
+        /// A fresh read of every rule. Throws when the firewall cannot be read; rules that could not
+        /// be read individually are skipped (mutations re-read and refuse a partial view).
+        /// </summary>
+        public IReadOnlyList<FirewallRuleSnapshot> GetAllRuleSnapshots()
+        {
+            var result = _ruleQueryBackend.GetAllRuleSnapshots();
+            if (!result.Succeeded || result.Value == null)
+            {
+                throw new InvalidOperationException(result.Error ?? "The firewall rules could not be read.");
+            }
+
+            return result.Value;
+        }
+
         public ApplicationRuleDeletionPreview PreviewApplicationRuleDeletion(string appPath) =>
             ApplicationRules.PreviewDeletion(appPath);
 
