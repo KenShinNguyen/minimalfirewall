@@ -2,12 +2,30 @@ namespace MinimalFirewall;
 
 public enum SystemFirewallRuleDirection
 {
-    Outbound
+    Outbound,
+    Inbound
 }
 
 public enum SystemFirewallRuleAction
 {
-    Allow
+    Allow,
+    Block
+}
+
+/// <summary>What the firewall currently holds under a system rule's name.</summary>
+public enum SystemFirewallRuleState
+{
+    /// <summary>The rule could not be read.</summary>
+    Unknown = 0,
+
+    /// <summary>No rule has this name.</summary>
+    Missing,
+
+    /// <summary>The rule is enabled and has the definition's direction, action, protocol and target.</summary>
+    Active,
+
+    /// <summary>A rule with this name exists but is disabled or differs from the definition.</summary>
+    Mismatched
 }
 
 public enum SystemFirewallRuleProtocol
@@ -44,4 +62,11 @@ public interface ISystemFirewallRuleBackend
 {
     SystemFirewallRuleOperationResult EnsureRule(SystemFirewallRuleDefinition definition);
     SystemFirewallRuleOperationResult RemoveRule(string ruleName);
+
+    /// <summary>
+    /// Reads the live state of the rule named by <paramref name="definition"/> and compares it
+    /// with the definition. Backends that cannot read rules report <see cref="SystemFirewallRuleState.Unknown"/>.
+    /// </summary>
+    SystemFirewallRuleState GetRuleState(SystemFirewallRuleDefinition definition)
+        => SystemFirewallRuleState.Unknown;
 }

@@ -536,6 +536,16 @@ namespace MinimalFirewall
             DashboardActionProcessed?.Invoke(pending);
         }
 
+        public bool IsBlockAllTrafficEnabled() => _actionsService.IsBlockAllTrafficEnabled();
+
+        /// <summary>Flips Block All Traffic from its live state. Returns the resulting state.</summary>
+        public bool ToggleBlockAllTraffic()
+        {
+            bool target = !_actionsService.IsBlockAllTrafficEnabled();
+            _actionsService.SetBlockAllTraffic(target);
+            return _actionsService.IsBlockAllTrafficActive;
+        }
+
         public void ToggleLockdownMode()
         {
             _actionsService.ToggleLockdown();

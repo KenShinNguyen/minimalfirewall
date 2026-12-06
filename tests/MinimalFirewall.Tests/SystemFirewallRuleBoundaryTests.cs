@@ -79,6 +79,32 @@ public sealed class SystemFirewallRuleBoundaryTests
     }
 
     [Fact]
+    public void Mapper_MapsInboundAndBlockForBlockAllTraffic()
+    {
+        Assert.Equal(NetFwTypeLib.NET_FW_RULE_DIRECTION_.NET_FW_RULE_DIR_IN,
+            SystemFirewallRuleMapper.ToComDirection(SystemFirewallRuleDirection.Inbound));
+        Assert.Equal(NetFwTypeLib.NET_FW_ACTION_.NET_FW_ACTION_BLOCK,
+            SystemFirewallRuleMapper.ToComAction(SystemFirewallRuleAction.Block));
+    }
+
+    [Fact]
+    public void HasSameShape_RejectsStaleRulesWithAnotherDirectionActionProtocolOrTarget()
+    {
+        var definition = FirewallActionsService.BlockAllRuleDefinition(SystemFirewallRuleDirection.Inbound);
+        const NetFwTypeLib.NET_FW_RULE_DIRECTION_ In = NetFwTypeLib.NET_FW_RULE_DIRECTION_.NET_FW_RULE_DIR_IN;
+        const NetFwTypeLib.NET_FW_RULE_DIRECTION_ Out = NetFwTypeLib.NET_FW_RULE_DIRECTION_.NET_FW_RULE_DIR_OUT;
+        const NetFwTypeLib.NET_FW_ACTION_ Block = NetFwTypeLib.NET_FW_ACTION_.NET_FW_ACTION_BLOCK;
+        const NetFwTypeLib.NET_FW_ACTION_ Allow = NetFwTypeLib.NET_FW_ACTION_.NET_FW_ACTION_ALLOW;
+
+        Assert.True(SystemFirewallRuleMapper.HasSameShape(definition, In, Block, 256, null, null));
+        Assert.False(SystemFirewallRuleMapper.HasSameShape(definition, Out, Block, 256, null, null));
+        Assert.False(SystemFirewallRuleMapper.HasSameShape(definition, In, Allow, 256, null, null));
+        Assert.False(SystemFirewallRuleMapper.HasSameShape(definition, In, Block, 6, null, null));
+        Assert.False(SystemFirewallRuleMapper.HasSameShape(definition, In, Block, 256, @"C:\app.exe", null));
+        Assert.False(SystemFirewallRuleMapper.HasSameShape(definition, In, Block, 256, null, "Dhcp"));
+    }
+
+    [Fact]
     public void Mapper_MapsProtocolExplicitly()
     {
         Assert.Equal(256, SystemFirewallRuleMapper.ToComProtocol(SystemFirewallRuleProtocol.Any));
