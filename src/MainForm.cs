@@ -124,6 +124,8 @@ namespace MinimalFirewall
             rulesControl1.DataRefreshRequested += async () => await ForceDataRefreshAsync(false, false);
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
             SetupTrayIcon();
+            // The tray only exists now; reflect a Block All left on by a previous session.
+            UpdateBlockAllTrayState();
 
             lockdownButton.BringToFront();
             rescanButton.BringToFront();
@@ -876,6 +878,7 @@ namespace MinimalFirewall
                 notifyIcon,
                 Icon,
                 ToggleLockdownTrayMenuItem_Click,
+                ToggleBlockAllTrayMenuItem_Click,
                 ShowWindow,
                 ExitApplication,
                 TrayContextMenu_Opening);
@@ -891,6 +894,23 @@ namespace MinimalFirewall
         private void TrayContextMenu_Opening(object? sender, System.ComponentModel.CancelEventArgs e)
         {
             lockdownTrayMenuItem?.Text = MainViewModel.IsLockedDown ? "Disable Lockdown" : "Enable Lockdown";
+            UpdateBlockAllTrayState();
+        }
+
+        private void ToggleBlockAllTrayMenuItem_Click(object? sender, EventArgs e)
+        {
+            _trayIconController?.SetBlockAllState(_mainViewModel.ToggleBlockAllTraffic());
+        }
+
+        // Reads the live rules so the tray stays correct after a restart or an external change.
+        private void UpdateBlockAllTrayState()
+        {
+            if (_mainViewModel is null)
+            {
+                return;
+            }
+
+            _trayIconController?.SetBlockAllState(_mainViewModel.IsBlockAllTrafficEnabled());
         }
 
         private void SetupAutoRefreshTimer()

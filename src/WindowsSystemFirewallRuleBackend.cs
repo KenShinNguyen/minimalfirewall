@@ -22,9 +22,22 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
     {
         try
         {
-            if (RuleExistsAndEnabled(definition.Name))
+            switch (InspectRule(definition, enableIfDisabled: true))
             {
-                return SystemFirewallRuleOperationResult.Success();
+                case SystemFirewallRuleState.Active:
+                    return SystemFirewallRuleOperationResult.Success();
+
+                case SystemFirewallRuleState.Mismatched:
+                    // A stale copy with a different direction, action, protocol or target
+                    // must not stand in for the requested rule: replace it.
+                    var deleteResult = _lifecycleBackend.DeleteByName([definition.Name]);
+                    if (!deleteResult.Succeeded)
+                    {
+                        return SystemFirewallRuleOperationResult.Failure(
+                            deleteResult.Error ?? "Failed to replace a mismatched firewall rule.");
+                    }
+
+                    break;
             }
 
             var creationResult = _creationBackend.CreateRule(
@@ -88,12 +101,20 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
         }
     }
 
-    private static bool RuleExists(string ruleName)
+    public SystemFirewallRuleState GetRuleState(SystemFirewallRuleDefinition definition)
     {
-        return GetRuleByName(ruleName) != null;
+        try
+        {
+            return InspectRule(definition, enableIfDisabled: false);
+        }
+        catch (COMException ex)
+        {
+            Debug.WriteLine($"[ERROR] GetRuleState ('{definition.Name}'): {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
+            return SystemFirewallRuleState.Unknown;
+        }
     }
 
-    private static bool RuleExistsAndEnabled(string ruleName)
+    private static bool RuleExists(string ruleName)
     {
         INetFwRule2? rule = GetRuleByName(ruleName);
         if (rule == null)
@@ -101,14 +122,44 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
             return false;
         }
 
+        Marshal.ReleaseComObject(rule);
+        return true;
+    }
+
+    private static SystemFirewallRuleState InspectRule(
+        SystemFirewallRuleDefinition definition,
+        bool enableIfDisabled)
+    {
+        INetFwRule2? rule = GetRuleByName(definition.Name);
+        if (rule == null)
+        {
+            return SystemFirewallRuleState.Missing;
+        }
+
         try
         {
+            if (!SystemFirewallRuleMapper.HasSameShape(
+                    definition,
+                    rule.Direction,
+                    rule.Action,
+                    rule.Protocol,
+                    rule.ApplicationName,
+                    rule.serviceName))
+            {
+                return SystemFirewallRuleState.Mismatched;
+            }
+
             if (!rule.Enabled)
             {
+                if (!enableIfDisabled)
+                {
+                    return SystemFirewallRuleState.Mismatched;
+                }
+
                 rule.Enabled = true;
             }
 
-            return true;
+            return SystemFirewallRuleState.Active;
         }
         finally
         {
@@ -182,6 +233,8 @@ internal static class SystemFirewallRuleMapper
         {
             SystemFirewallRuleDirection.Outbound =>
                 NET_FW_RULE_DIRECTION_.NET_FW_RULE_DIR_OUT,
+            SystemFirewallRuleDirection.Inbound =>
+                NET_FW_RULE_DIRECTION_.NET_FW_RULE_DIR_IN,
             _ => throw new ArgumentOutOfRangeException(nameof(direction), direction, "Unsupported system rule direction.")
         };
 
@@ -190,6 +243,8 @@ internal static class SystemFirewallRuleMapper
         {
             SystemFirewallRuleAction.Allow =>
                 NET_FW_ACTION_.NET_FW_ACTION_ALLOW,
+            SystemFirewallRuleAction.Block =>
+                NET_FW_ACTION_.NET_FW_ACTION_BLOCK,
             _ => throw new ArgumentOutOfRangeException(nameof(action), action, "Unsupported system rule action.")
         };
 
@@ -201,6 +256,24 @@ internal static class SystemFirewallRuleMapper
             SystemFirewallRuleProtocol.Udp => 17,
             _ => throw new ArgumentOutOfRangeException(nameof(protocol), protocol, "Unsupported system rule protocol.")
         };
+
+    /// <summary>
+    /// Whether a live rule has the definition's direction, action and protocol, and the same
+    /// "has an application / has a service" target. Paths are not compared because Windows may
+    /// store a normalized form of the application name.
+    /// </summary>
+    public static bool HasSameShape(
+        SystemFirewallRuleDefinition definition,
+        NET_FW_RULE_DIRECTION_ direction,
+        NET_FW_ACTION_ action,
+        int protocol,
+        string? applicationName,
+        string? serviceName)
+        => direction == ToComDirection(definition.Direction) &&
+           action == ToComAction(definition.Action) &&
+           protocol == ToComProtocol(definition.Protocol) &&
+           string.IsNullOrWhiteSpace(applicationName) == string.IsNullOrWhiteSpace(definition.ApplicationName) &&
+           string.IsNullOrWhiteSpace(serviceName) == string.IsNullOrWhiteSpace(definition.ServiceName);
 
     public static bool ToComEnabled(bool enabled)
         => enabled switch

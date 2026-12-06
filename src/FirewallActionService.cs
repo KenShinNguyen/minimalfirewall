@@ -45,6 +45,12 @@ namespace MinimalFirewall
 
         private const string CryptoRuleName = "Minimal Firewall System - Certificate Checks";
         private const string DhcpRuleName = "Minimal Firewall System - DHCP Client";
+        internal const string BlockAllOutboundRuleName = "Minimal Firewall System - Block All Outbound";
+        internal const string BlockAllInboundRuleName = "Minimal Firewall System - Block All Inbound";
+        private const string BlockAllDescription =
+            "Blocks all network traffic, including allowed programs, until turned off from the Minimal Firewall tray menu.";
+
+        private volatile bool _isBlockAllTrafficActive;
 
         public BackgroundFirewallTaskService? BackgroundTaskService { get; set; }
 
@@ -173,7 +179,7 @@ namespace MinimalFirewall
             }
         }
 
-        public void ApplyApplicationRuleChange(List<string> appPaths, string action, string? wildcardSourcePath = null, string? autoAllowedPublisher = null)
+        public void ApplyApplicationRuleChange(List<string> appPaths, string action, string? wildcardSourcePath = null, string? autoAllowedPublisher = null, string remoteAddresses = AnyRemoteAddress)
         {
             if (appPaths == null) return;
 
@@ -267,7 +273,7 @@ namespace MinimalFirewall
                     {
                         description = "";
                     }
-                    CreateApplicationRule(baseName, appPath, dir, act, ProtocolTypes.Any.Value, description);
+                    CreateApplicationRule(baseName, appPath, dir, act, ProtocolTypes.Any.Value, description, remoteAddresses);
                 }
 
                 ApplyRuleAction(appName, action, createRule);
@@ -292,7 +298,7 @@ namespace MinimalFirewall
             }
         }
 
-        public void ApplyServiceRuleChange(string serviceName, string action, string? appPath = null)
+        public void ApplyServiceRuleChange(string serviceName, string action, string? appPath = null, string remoteAddresses = AnyRemoteAddress)
         {
             if (string.IsNullOrEmpty(serviceName))
             {
@@ -317,7 +323,7 @@ namespace MinimalFirewall
             ProcessTcpAndUdpRules(parsedDirection, (dir, proto, suffix) =>
             {
                 string dirStr = dir == Directions.Incoming ? "In" : "Out";
-                CreateServiceRule($"{serviceName} - {dirStr}{suffix}", serviceName, dir, parsedAction, proto, appPath);
+                CreateServiceRule($"{serviceName} - {dirStr}{suffix}", serviceName, dir, parsedAction, proto, appPath, remoteAddresses);
             });
 
             activityLogger.LogChange("Service Rule Changed", action + " for " + serviceName);
@@ -407,15 +413,17 @@ namespace MinimalFirewall
             SystemFirewallRuleProtocol protocol,
             string remotePorts,
             string localPorts,
-            bool enable)
+            bool enable,
+            SystemFirewallRuleDirection direction = SystemFirewallRuleDirection.Outbound,
+            SystemFirewallRuleAction action = SystemFirewallRuleAction.Allow)
         {
             var definition = new SystemFirewallRuleDefinition(
                 ruleName,
                 description,
                 applicationName,
                 serviceName,
-                SystemFirewallRuleDirection.Outbound,
-                SystemFirewallRuleAction.Allow,
+                direction,
+                action,
                 protocol,
                 remotePorts,
                 localPorts,
@@ -465,6 +473,101 @@ namespace MinimalFirewall
                 "68",  // Local
                 enable);
         }
+
+        #region Block All Traffic
+        // Ported from upstream deminimis/minimalfirewall PR #186 (2f4b435, b0a3fa8, 98ef9e2, 568c3ab).
+        // Block rules take precedence over allow rules in Windows Firewall, so two program-less
+        // block rules cut all traffic without touching the user's rules or the default policy.
+
+        internal static SystemFirewallRuleDefinition BlockAllRuleDefinition(SystemFirewallRuleDirection direction)
+            => new(
+                direction == SystemFirewallRuleDirection.Inbound ? BlockAllInboundRuleName : BlockAllOutboundRuleName,
+                BlockAllDescription,
+                ApplicationName: string.Empty,
+                ServiceName: string.Empty,
+                direction,
+                SystemFirewallRuleAction.Block,
+                SystemFirewallRuleProtocol.Any,
+                RemotePorts: "*",
+                LocalPorts: "*",
+                Enabled: true);
+
+        /// <summary>
+        /// Last Block All state read or applied by this service. Cheap enough for the
+        /// blocked-connection event path, which must not query the firewall per event.
+        /// </summary>
+        public bool IsBlockAllTrafficActive => _isBlockAllTrafficActive;
+
+        /// <summary>
+        /// Reads the live rules: Block All counts as on only when both rules exist, are enabled
+        /// and have the expected shape. A rule that cannot be read counts as off.
+        /// </summary>
+        public bool IsBlockAllTrafficEnabled()
+        {
+            bool active =
+                _systemRuleBackend.GetRuleState(BlockAllRuleDefinition(SystemFirewallRuleDirection.Outbound)) == SystemFirewallRuleState.Active &&
+                _systemRuleBackend.GetRuleState(BlockAllRuleDefinition(SystemFirewallRuleDirection.Inbound)) == SystemFirewallRuleState.Active;
+
+            _isBlockAllTrafficActive = active;
+            return active;
+        }
+
+        /// <summary>
+        /// Turns Block All Traffic on or off. Returns true when the firewall ends up in the
+        /// requested state. A failed enable removes any rule it created, so the user is never
+        /// left with half of the block in place.
+        /// </summary>
+        public bool SetBlockAllTraffic(bool enable)
+        {
+            bool applied =
+                ManageBlockAllRule(SystemFirewallRuleDirection.Outbound, enable) &
+                ManageBlockAllRule(SystemFirewallRuleDirection.Inbound, enable);
+
+            bool reachedState = applied && IsBlockAllTrafficEnabled() == enable;
+            if (reachedState)
+            {
+                activityLogger.LogChange("Block All Traffic", enable ? "Enabled" : "Disabled");
+                return true;
+            }
+
+            if (enable)
+            {
+                ManageBlockAllRule(SystemFirewallRuleDirection.Outbound, enable: false);
+                ManageBlockAllRule(SystemFirewallRuleDirection.Inbound, enable: false);
+                IsBlockAllTrafficEnabled();
+            }
+
+            ShowBlockAllMessage(
+                enable
+                    ? "Block All Traffic could not be fully enabled. Any partially created Block All rules were removed.\n\nCheck the log for details."
+                    : "Block All Traffic could not be fully disabled. One of its rules may still exist.\n\nCheck the log for details.",
+                "Block All Traffic");
+            return false;
+        }
+
+        private bool ManageBlockAllRule(SystemFirewallRuleDirection direction, bool enable)
+        {
+            SystemFirewallRuleDefinition definition = BlockAllRuleDefinition(direction);
+            return ManageSystemRule(
+                definition.Name,
+                definition.Description,
+                definition.ApplicationName,
+                definition.ServiceName,
+                definition.Protocol,
+                definition.RemotePorts,
+                definition.LocalPorts,
+                enable,
+                definition.Direction,
+                definition.Action);
+        }
+
+        internal static bool IsBlockAllRuleName(string? name)
+            => string.Equals(name, BlockAllOutboundRuleName, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(name, BlockAllInboundRuleName, StringComparison.OrdinalIgnoreCase);
+
+        protected virtual void ShowBlockAllMessage(string text, string caption)
+            => SafeShowMessageBox(text, caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        #endregion
 
         // Thread-safe wrapper for MessageBox
         private static void SafeShowMessageBox(string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon)
@@ -740,6 +843,8 @@ namespace MinimalFirewall
             activityLogger.LogDebug($"Processing Pending Connection for '{pending.AppPath}'. Decision: {decision}, Duration: {duration}, Trust Publisher: {trustPublisher}");
             var shortSnoozeDuration = TimeSpan.FromSeconds(10);
             var longSnoozeDuration = TimeSpan.FromMinutes(2);
+            // Never widen a local-network-only decision by trusting the publisher everywhere.
+            trustPublisher &= AllowsPublisherTrust(decision);
             if (trustPublisher &&
                 SignatureValidationService.TryGetTrustedSignerIdentity(pending.AppPath, out var signerIdentity)
                 && signerIdentity != null)
@@ -761,20 +866,22 @@ namespace MinimalFirewall
             switch (decision)
             {
                 case "Allow":
+                case LocalNetworkAllowDecision:
                 case "Block":
                     eventListenerService.SnoozeNotificationsForApp(pending.AppPath, shortSnoozeDuration);
-                    string action = (decision == "Allow" ? "Allow" : "Block") + " (" + pending.Direction + ")";
+                    string action = (decision == "Block" ? "Block" : "Allow") + " (" + pending.Direction + ")";
+                    string remoteAddresses = RemoteAddressesForDecision(decision);
                     if (!string.IsNullOrEmpty(pending.ServiceName))
                     {
                         var serviceNames = pending.ServiceName.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
                         foreach (var serviceName in serviceNames)
                         {
-                            ApplyServiceRuleChange(serviceName, action, pending.AppPath);
+                            ApplyServiceRuleChange(serviceName, action, pending.AppPath, remoteAddresses);
                         }
                     }
                     else if (!string.IsNullOrEmpty(pending.AppPath))
                     {
-                        ApplyApplicationRuleChange([pending.AppPath], action);
+                        ApplyApplicationRuleChange([pending.AppPath], action, remoteAddresses: remoteAddresses);
                     }
                     break;
                 case "TemporaryAllow":
@@ -1107,7 +1214,20 @@ namespace MinimalFirewall
             }
         }
 
-        private void BuildAndCreateRule(string name, string description, string grouping, Directions direction, Actions action, int protocol, string appPath, string serviceName, RuleType ruleType)
+        // Upstream PR #190: "Allow Local Network Only" from the connection popup.
+        // LocalSubnet is the Windows Firewall keyword for the addresses of the connected subnets.
+        internal const string LocalNetworkAllowDecision = "AllowLocalNetwork";
+        internal const string LocalSubnetRemoteAddress = "LocalSubnet";
+        private const string AnyRemoteAddress = "*";
+
+        internal static string RemoteAddressesForDecision(string? decision)
+            => decision == LocalNetworkAllowDecision ? LocalSubnetRemoteAddress : AnyRemoteAddress;
+
+        // Trusting a publisher allows its apps everywhere, which would defeat a local-network-only rule.
+        internal static bool AllowsPublisherTrust(string? decision)
+            => decision != LocalNetworkAllowDecision;
+
+        private void BuildAndCreateRule(string name, string description, string grouping, Directions direction, Actions action, int protocol, string appPath, string serviceName, RuleType ruleType, string remoteAddresses = AnyRemoteAddress)
         {
             // MFW prefix to protect against OS overwrites
             string safeName = (name ?? string.Empty).StartsWith("MFW - ", StringComparison.OrdinalIgnoreCase) ?
@@ -1127,7 +1247,7 @@ namespace MinimalFirewall
                 LocalPorts = "*",
                 RemotePorts = "*",
                 LocalAddresses = "*",
-                RemoteAddresses = "*",
+                RemoteAddresses = string.IsNullOrWhiteSpace(remoteAddresses) ? AnyRemoteAddress : remoteAddresses,
                 Profiles = "All",
                 Type = ruleType,
                 InterfaceTypes = "All",
@@ -1137,18 +1257,18 @@ namespace MinimalFirewall
             CreateSingleAdvancedRule(vm, "All", "");
         }
 
-        private void CreateApplicationRule(string name, string appPath, Directions direction, Actions action, int protocol, string description)
+        private void CreateApplicationRule(string name, string appPath, Directions direction, Actions action, int protocol, string description, string remoteAddresses = AnyRemoteAddress)
         {
             activityLogger.LogDebug($"Creating Application Rule: '{name}' for '{appPath}'");
             string grouping = (!string.IsNullOrEmpty(description) && description.StartsWith(MFWConstants.WildcardDescriptionPrefix, StringComparison.OrdinalIgnoreCase))
                 ? MFWConstants.WildcardRuleGroup : MFWConstants.MainRuleGroup;
-            BuildAndCreateRule(name, description, grouping, direction, action, protocol, appPath, "", RuleType.Program);
+            BuildAndCreateRule(name, description, grouping, direction, action, protocol, appPath, "", RuleType.Program, remoteAddresses);
         }
 
-        private void CreateServiceRule(string name, string serviceName, Directions direction, Actions action, int protocol, string? appPath = null)
+        private void CreateServiceRule(string name, string serviceName, Directions direction, Actions action, int protocol, string? appPath = null, string remoteAddresses = AnyRemoteAddress)
         {
             activityLogger.LogDebug($"Creating Service Rule: '{name}' for service '{serviceName}' with AppPath: '{appPath ?? "null"}'");
-            BuildAndCreateRule(name, "", MFWConstants.MainRuleGroup, direction, action, protocol, appPath!, serviceName, RuleType.Service);
+            BuildAndCreateRule(name, "", MFWConstants.MainRuleGroup, direction, action, protocol, appPath!, serviceName, RuleType.Service, remoteAddresses);
         }
 
         private void CreateUwpRule(string name, string packageFamilyName, Directions direction, Actions action, int protocol)
@@ -1384,6 +1504,8 @@ namespace MinimalFirewall
             var portableAdvancedRules = advancedRules
                 .SelectMany(rule => rule.UnderlyingRules ?? [])
                 .OfType<AdvancedRuleViewModel>()
+                // Never export Block All: importing it would silently cut the network.
+                .Where(rule => !IsBlockAllRuleName(rule.Name))
                 .Select(CloneAdvancedRuleForExport)
                 .ToList();
 

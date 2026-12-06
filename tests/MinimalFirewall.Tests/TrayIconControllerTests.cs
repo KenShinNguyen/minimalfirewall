@@ -31,6 +31,18 @@ public sealed class TrayIconControllerTests
                     null!,
                     NoopEventHandler,
                     NoopEventHandler,
+                    NoopEventHandler,
+                    NoopCancelEventHandler)).ParamName);
+        Assert.Equal(
+            "toggleBlockAll",
+            Assert.Throws<ArgumentNullException>(
+                () => new TrayIconController(
+                    notifyIcon,
+                    SystemIcons.Application,
+                    NoopEventHandler,
+                    null!,
+                    NoopEventHandler,
+                    NoopEventHandler,
                     NoopCancelEventHandler)).ParamName);
         Assert.Equal(
             "showWindow",
@@ -38,6 +50,7 @@ public sealed class TrayIconControllerTests
                 () => new TrayIconController(
                     notifyIcon,
                     SystemIcons.Application,
+                    NoopEventHandler,
                     NoopEventHandler,
                     null!,
                     NoopEventHandler,
@@ -48,6 +61,7 @@ public sealed class TrayIconControllerTests
                 () => new TrayIconController(
                     notifyIcon,
                     SystemIcons.Application,
+                    NoopEventHandler,
                     NoopEventHandler,
                     NoopEventHandler,
                     null!,
@@ -61,11 +75,12 @@ public sealed class TrayIconControllerTests
                     NoopEventHandler,
                     NoopEventHandler,
                     NoopEventHandler,
+                    NoopEventHandler,
                     null!)).ParamName);
     }
 
     [Fact]
-    public void Constructor_SetsDefaultIconTextAndThreeMenuItems()
+    public void Constructor_SetsDefaultIconTextAndFourMenuItems()
     {
         using var notifyIcon = new NotifyIcon();
         using var controller = CreateController(notifyIcon);
@@ -74,11 +89,14 @@ public sealed class TrayIconControllerTests
         Assert.Equal("Minimal Firewall", notifyIcon.Text);
         Assert.NotNull(notifyIcon.Icon);
         Assert.NotNull(notifyIcon.ContextMenuStrip);
-        Assert.Equal(3, notifyIcon.ContextMenuStrip!.Items.Count);
+        Assert.Equal(4, notifyIcon.ContextMenuStrip!.Items.Count);
         Assert.Equal("Toggle Lockdown", notifyIcon.ContextMenuStrip.Items[0].Text);
-        Assert.Equal("Show", notifyIcon.ContextMenuStrip.Items[1].Text);
-        Assert.Equal("Exit", notifyIcon.ContextMenuStrip.Items[2].Text);
+        Assert.Equal("Block All Traffic", notifyIcon.ContextMenuStrip.Items[1].Text);
+        Assert.Equal("Show", notifyIcon.ContextMenuStrip.Items[2].Text);
+        Assert.Equal("Exit", notifyIcon.ContextMenuStrip.Items[3].Text);
         Assert.Same(notifyIcon.ContextMenuStrip.Items[0], controller.LockdownMenuItem);
+        Assert.Same(notifyIcon.ContextMenuStrip.Items[1], controller.BlockAllMenuItem);
+        Assert.False(controller.BlockAllMenuItem.Checked);
     }
 
     [Fact]
@@ -112,6 +130,7 @@ public sealed class TrayIconControllerTests
     {
         using var notifyIcon = new NotifyIcon();
         int toggleCalls = 0;
+        int blockAllCalls = 0;
         int showCalls = 0;
         int exitCalls = 0;
 
@@ -119,6 +138,7 @@ public sealed class TrayIconControllerTests
             notifyIcon,
             SystemIcons.Application,
             (_, _) => toggleCalls++,
+            (_, _) => blockAllCalls++,
             (_, _) => showCalls++,
             (_, _) => exitCalls++,
             (_, _) => { });
@@ -127,10 +147,27 @@ public sealed class TrayIconControllerTests
         ((ToolStripMenuItem)menu.Items[0]).PerformClick();
         ((ToolStripMenuItem)menu.Items[1]).PerformClick();
         ((ToolStripMenuItem)menu.Items[2]).PerformClick();
+        ((ToolStripMenuItem)menu.Items[3]).PerformClick();
 
         Assert.Equal(1, toggleCalls);
+        Assert.Equal(1, blockAllCalls);
         Assert.Equal(1, showCalls);
         Assert.Equal(1, exitCalls);
+    }
+
+    [Fact]
+    public void SetBlockAllState_ChecksMenuItemAndChangesTooltipBothWays()
+    {
+        using var notifyIcon = new NotifyIcon();
+        using var controller = CreateController(notifyIcon);
+
+        controller.SetBlockAllState(true);
+        Assert.True(controller.BlockAllMenuItem.Checked);
+        Assert.Equal(TrayIconController.BlockAllToolTip, notifyIcon.Text);
+
+        controller.SetBlockAllState(false);
+        Assert.False(controller.BlockAllMenuItem.Checked);
+        Assert.Equal(TrayIconController.DefaultToolTip, notifyIcon.Text);
     }
 
     [Fact]
@@ -160,6 +197,7 @@ public sealed class TrayIconControllerTests
 
         controller.SetVisible(true);
         controller.SetIcon(SystemIcons.Error);
+        controller.SetBlockAllState(true);
 
         Assert.False(notifyIcon.Visible);
         Assert.Same(originalIcon, notifyIcon.Icon);
@@ -170,6 +208,7 @@ public sealed class TrayIconControllerTests
         => new(
             notifyIcon,
             SystemIcons.Application,
+            NoopEventHandler,
             NoopEventHandler,
             NoopEventHandler,
             NoopEventHandler,

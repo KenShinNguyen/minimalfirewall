@@ -16,18 +16,24 @@ namespace MinimalFirewall
         private bool _disposed;
         private readonly EventHandler _showWindowHandler;
 
+        internal const string DefaultToolTip = "Minimal Firewall";
+        internal const string BlockAllToolTip = "Minimal Firewall - All traffic blocked";
+
         internal ToolStripMenuItem LockdownMenuItem { get; }
+        internal ToolStripMenuItem BlockAllMenuItem { get; }
 
         internal TrayIconController(
             NotifyIcon notifyIcon,
             Icon? icon,
             EventHandler toggleLockdown,
+            EventHandler toggleBlockAll,
             EventHandler showWindow,
             EventHandler exitApplication,
             CancelEventHandler menuOpening)
         {
             ArgumentNullException.ThrowIfNull(notifyIcon);
             ArgumentNullException.ThrowIfNull(toggleLockdown);
+            ArgumentNullException.ThrowIfNull(toggleBlockAll);
             ArgumentNullException.ThrowIfNull(showWindow);
             ArgumentNullException.ThrowIfNull(exitApplication);
             ArgumentNullException.ThrowIfNull(menuOpening);
@@ -35,15 +41,17 @@ namespace MinimalFirewall
             _notifyIcon = notifyIcon;
             _showWindowHandler = showWindow;
             LockdownMenuItem = new ToolStripMenuItem("Toggle Lockdown", null, toggleLockdown);
+            BlockAllMenuItem = new ToolStripMenuItem("Block All Traffic", null, toggleBlockAll);
 
             _contextMenu = new ContextMenuStrip();
             _contextMenu.Items.Add(LockdownMenuItem);
+            _contextMenu.Items.Add(BlockAllMenuItem);
             _contextMenu.Items.Add(new ToolStripMenuItem("Show", null, showWindow));
             _contextMenu.Items.Add(new ToolStripMenuItem("Exit", null, exitApplication));
             _contextMenu.Opening += menuOpening;
 
             _notifyIcon.Icon = icon;
-            _notifyIcon.Text = "Minimal Firewall";
+            _notifyIcon.Text = DefaultToolTip;
             _notifyIcon.Visible = true;
             _notifyIcon.ContextMenuStrip = _contextMenu;
             _notifyIcon.DoubleClick += _showWindowHandler;
@@ -55,6 +63,18 @@ namespace MinimalFirewall
             {
                 _notifyIcon.Icon = icon;
             }
+        }
+
+        /// <summary>Shows whether Block All Traffic is on, in the menu check mark and the tooltip.</summary>
+        internal void SetBlockAllState(bool active)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            BlockAllMenuItem.Checked = active;
+            _notifyIcon.Text = active ? BlockAllToolTip : DefaultToolTip;
         }
 
         internal void SetVisible(bool visible)

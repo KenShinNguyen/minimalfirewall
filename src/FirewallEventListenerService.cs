@@ -356,6 +356,14 @@ namespace MinimalFirewall
                     return;
                 }
 
+                // Block All Traffic is a deliberate "everything off" switch: every connection is
+                // blocked on purpose, so prompting for each one would only flood the user.
+                if (ActionsService?.IsBlockAllTrafficActive == true)
+                {
+                    ClearPendingNotification(appPath, direction);
+                    return;
+                }
+
                 // check if snoozed/locked down
                 if (!ShouldProcessEvent(appPath))
                 {
