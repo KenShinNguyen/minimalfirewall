@@ -60,6 +60,7 @@ namespace MinimalFirewall
         private StatusForm? _auditStatusForm = null;
         private CancellationTokenSource? _scanCts = null;
         private System.Windows.Forms.Timer? _trayBlinkTimer;
+        private System.Windows.Forms.Timer? _fadeTimer;
         private bool _trayBlinkState = false;
         private int _disposed;
         private volatile bool _isWindowsShuttingDown;
@@ -206,6 +207,7 @@ namespace MinimalFirewall
         }
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            StopFadeTimer();
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
 
             _appSettings?.PropertyChanged -= AppSettings_PropertyChanged;
@@ -237,29 +239,13 @@ namespace MinimalFirewall
 
                 ShowInTaskbar = true;
 
-                var fadeTimer = new System.Windows.Forms.Timer
+                _fadeTimer?.Dispose();
+                _fadeTimer = new System.Windows.Forms.Timer
                 {
                     Interval = 20
                 };
-                fadeTimer.Tick += (sender, args) =>
-                {
-                    // The window can be closed while fading in; touching Opacity then recreates a disposed handle.
-                    if (IsDisposed)
-                    {
-                        fadeTimer.Stop();
-                        fadeTimer.Dispose();
-                        return;
-                    }
-
-                    Opacity += 0.1;
-                    if (Opacity >= 1.0)
-                    {
-                        fadeTimer.Stop();
-                        fadeTimer.Dispose();
-                        Opacity = 1.0;
-                    }
-                };
-                fadeTimer.Start();
+                _fadeTimer.Tick += FadeTimer_Tick;
+                _fadeTimer.Start();
 
                 Activate();
             }
@@ -313,6 +299,29 @@ namespace MinimalFirewall
             settingsControl1.LoadSettingsToUI();
             SetupAutoRefreshTimer();
             UpdateIconColumnVisibility();
+        }
+
+        private void FadeTimer_Tick(object? sender, EventArgs e)
+        {
+            if (Disposing || IsDisposed)
+            {
+                StopFadeTimer();
+                return;
+            }
+
+            Opacity = Math.Min(1.0, Opacity + 0.1);
+
+            if (Opacity >= 1.0)
+            {
+                StopFadeTimer();
+            }
+        }
+
+        private void StopFadeTimer()
+        {
+            _fadeTimer?.Stop();
+            _fadeTimer?.Dispose();
+            _fadeTimer = null;
         }
 
         protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -616,24 +625,28 @@ namespace MinimalFirewall
         {
             SafeInvoke(() =>
             {
-                bool alreadyInPopupQueue = _popupQueue.Any(p =>
-                    string.Equals(p.AppPath, pending?.AppPath, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(p.Direction, pending?.Direction, StringComparison.OrdinalIgnoreCase));
-
-                if (alreadyInPopupQueue)
+                if (!_appSettings.IsPopupsEnabled || pending is null)
                 {
-                    _activityLogger.LogDebug($"Ignoring duplicate pending connection for {pending?.AppPath} (in popup queue)");
                     return;
                 }
 
-                if (_appSettings.IsPopupsEnabled)
+                // Check and enqueue under one lock, so two events for the same app cannot both pass the check.
+                lock (_popupLock)
                 {
-                    lock (_popupLock)
+                    bool alreadyQueued = _popupQueue.Any(p =>
+                        string.Equals(p.AppPath, pending.AppPath, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(p.Direction, pending.Direction, StringComparison.OrdinalIgnoreCase));
+
+                    if (alreadyQueued)
                     {
-                        _popupQueue.Enqueue(pending!);
+                        _activityLogger.LogDebug($"Ignoring duplicate pending connection for {pending.AppPath} (in popup queue)");
+                        return;
                     }
-                    BeginInvoke(new Action(ProcessNextPopup));
+
+                    _popupQueue.Enqueue(pending);
                 }
+
+                BeginInvoke(new Action(ProcessNextPopup));
             });
         }
 
@@ -921,12 +934,21 @@ namespace MinimalFirewall
         private void ToggleLockdownTrayMenuItem_Click(object? sender, EventArgs e)
         {
             _mainViewModel.ToggleLockdownMode();
+            // Refresh either way: a failed toggle must not leave the tray showing a state it never reached.
             UpdateTrayStatus();
         }
 
         private void TrayContextMenu_Opening(object? sender, System.ComponentModel.CancelEventArgs e)
         {
             lockdownTrayMenuItem?.Text = MainViewModel.IsLockedDown ? "Disable Lockdown" : "Enable Lockdown";
+            // Without Lockdown nothing is blocked by default, so a temporary allow-all would do nothing.
+            if (_trayIconController?.AllowAllOutboundMenuItem is { } allowAllItem)
+            {
+                allowAllItem.Enabled = MainViewModel.IsLockedDown;
+                allowAllItem.ToolTipText = MainViewModel.IsLockedDown
+                    ? "Temporarily allows outbound traffic; explicit block rules stay in effect."
+                    : "Lockdown is already disabled.";
+            }
             UpdateBlockAllTrayState();
         }
 
@@ -1006,9 +1028,10 @@ namespace MinimalFirewall
                 return false;
             }
 
-            if (result == DialogResult.Yes)
+            if (result == DialogResult.Yes &&
+                !_mainViewModel.ToggleLockdownMode())
             {
-                _mainViewModel.ToggleLockdownMode();
+                return false;
             }
 
             _lockdownExitConfirmed = true;
@@ -1083,6 +1106,13 @@ namespace MinimalFirewall
             _windowLifecycleController?.StopAutoRefreshTimer();
 
             _mainViewModel.ClearRulesData();
+
+            // The listener remembers what is pending; forget it too, or those apps would never alert again.
+            foreach (var pending in _mainViewModel.PendingConnections.ToList())
+            {
+                _eventListenerService.ClearPendingNotification(pending.AppPath, pending.Direction);
+            }
+
             _mainViewModel.PendingConnections.Clear();
             _mainViewModel.SystemChanges.Clear();
             auditControl1.ApplySearchFilter();
@@ -1434,14 +1464,22 @@ namespace MinimalFirewall
         // Called from thread-pool timers: the form may be closing or already disposed.
         private void BeginInvokeIfAlive(Action action)
         {
-            if (IsDisposed || !IsHandleCreated)
+            if (_isWindowsShuttingDown || Disposing || IsDisposed || !IsHandleCreated)
             {
                 return;
             }
 
             try
             {
-                BeginInvoke(action);
+                BeginInvoke(new Action(() =>
+                {
+                    if (_isWindowsShuttingDown || Disposing || IsDisposed || !IsHandleCreated)
+                    {
+                        return;
+                    }
+
+                    action();
+                }));
             }
             catch (InvalidOperationException)
             {

@@ -178,6 +178,7 @@ namespace MinimalFirewall
             {
                 Dock = DockStyle.Fill,
                 AutoScroll = true,
+                FlowDirection = FlowDirection.LeftToRight,
                 WrapContents = true,
                 Padding = new Padding(S(16)),
             };
@@ -211,25 +212,59 @@ namespace MinimalFirewall
 
             float dpi = DeviceDpi / 96f;
             int gap = (int)Math.Round(16 * dpi);
-            int available = _cardFlow.ClientSize.Width - _cardFlow.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth;
+            int available = _cardFlow.ClientSize.Width
+                - _cardFlow.Padding.Horizontal
+                - SystemInformation.VerticalScrollBarWidth;
+
             int columns = available >= 2 * (int)Math.Round(380 * dpi) + gap ? 2 : 1;
-            int width = Math.Max((int)Math.Round(300 * dpi), (available - gap * columns) / columns);
+            int width = Math.Max(
+                (int)Math.Round(300 * dpi),
+                (available - gap * (columns - 1)) / columns);
 
             _cardFlow.SuspendLayout();
-            foreach (var card in _cards)
+
+            for (int i = 0; i < _cards.Count; i++)
             {
+                var card = _cards[i];
+                int contentWidth = Math.Max(0, width - card.Padding.Horizontal);
+
                 card.MinimumSize = new Size(width, 0);
                 card.MaximumSize = new Size(width, 0);
+
                 if (card.Controls.Count > 0)
                 {
-                    card.Controls[0].MaximumSize = new Size(width - card.Padding.Horizontal, 0);
+                    card.Controls[0].MaximumSize = new Size(contentWidth, 0);
+
                     foreach (Control row in card.Controls[0].Controls)
                     {
-                        row.MaximumSize = new Size(width - card.Padding.Horizontal, 0);
+                        row.MaximumSize = new Size(contentWidth, 0);
                     }
                 }
+
+                _cardFlow.SetFlowBreak(card, (i + 1) % columns == 0);
             }
+
             _cardFlow.ResumeLayout(true);
+            _cardFlow.PerformLayout();
+
+            int rows = (_cards.Count + columns - 1) / columns;
+            int contentHeight = _cardFlow.Padding.Vertical;
+
+            for (int row = 0; row < rows; row++)
+            {
+                contentHeight += _cards
+                    .Skip(row * columns)
+                    .Take(columns)
+                    .Max(card => card.Height + card.Margin.Vertical);
+            }
+
+            _cardFlow.AutoScrollMinSize = new Size(0, contentHeight);
+        }
+
+        protected override void OnDpiChangedAfterParent(EventArgs e)
+        {
+            base.OnDpiChangedAfterParent(e);
+            SizeCards();
         }
         #endregion
 
@@ -355,8 +390,8 @@ namespace MinimalFirewall
             IconVisibilityChanged?.Invoke();
             AutoRefreshTimerChanged?.Invoke();
             if (searchEngineComboBox.SelectedItem is string engine) _appSettings.SearchEngine = engine;
-            _appSettings.Save();
             _appSettings.DnsRefreshIntervalMinutes = (int)dnsRefreshNumericUpDown.Value;
+            _appSettings.Save();
         }
 
         public void ApplyTheme(bool _isDark)
@@ -885,16 +920,27 @@ namespace MinimalFirewall
             }
         }
 
-        private void DnsRefreshNumericUpDown_ValueChanged(object sender, EventArgs e)
+        private void DnsRefreshNumericUpDown_ValueChanged(
+            object sender,
+            EventArgs e)
         {
-            SaveSettingsFromUI();
-            _appSettings.QueueSave();
+            int value = (int)dnsRefreshNumericUpDown.Value;
+
+            if (_appSettings != null &&
+                value != _appSettings.DnsRefreshIntervalMinutes)
+            {
+                _appSettings.DnsRefreshIntervalMinutes = value;
+                _appSettings.QueueSave();
+            }
         }
 
         private void SearchEngineComboBox_SelectedIndexChanged(object? sender, EventArgs e)
         {
-            SaveSettingsFromUI();
-            _appSettings.QueueSave();
+            if (_appSettings != null &&
+                searchEngineComboBox.SelectedItem is string engine)
+            {
+                _appSettings.SearchEngine = engine;
+            }
         }
 
         private void Label1_Click(object sender, EventArgs e)

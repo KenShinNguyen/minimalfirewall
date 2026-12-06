@@ -242,15 +242,28 @@ namespace MinimalFirewall
 
                 try
                 {
-                    if (p.MainModule != null)
-                    {
-                        path = p.MainModule.FileName;
-                    }
+                    ProcessModule? mainModule = p.MainModule;
+                    path = mainModule?.FileName ?? string.Empty;
                 }
-                catch (Win32Exception) { path = "N/A (Access Denied)"; }
+                catch (Win32Exception ex) when (ex.NativeErrorCode == 5)
+                {
+                    path = "N/A (Access Denied)";
+                }
+                catch (InvalidOperationException)
+                {
+                    path = "N/A (Process Exited)";
+                }
+                catch (NotSupportedException)
+                {
+                    path = "N/A";
+                }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"[WARN] ResolveProcessInfo failed to read main module for PID {pid}: {ex.Message}");
+                    Debug.WriteLine(
+                        $"[WARN] ResolveProcessInfo failed to read main module " +
+                        $"for PID {pid}: {ex.Message}");
+
+                    path = "N/A";
                 }
 
                 if (name.Equals("svchost", StringComparison.OrdinalIgnoreCase))
@@ -555,9 +568,13 @@ namespace MinimalFirewall
             return _actionsService.IsBlockAllTrafficActive;
         }
 
-        public void ToggleLockdownMode()
+        public bool ToggleLockdownMode()
         {
-            _actionsService.ToggleLockdown();
+            if (!_actionsService.ToggleLockdown())
+            {
+                return false;
+            }
+
             if (IsLockedDown)
             {
                 _eventListenerService.EnableAuditing();
@@ -577,6 +594,8 @@ namespace MinimalFirewall
                     PendingConnections.Clear();
                 }
             }
+
+            return true;
         }
 
         public void ProcessTemporaryDashboardAction(PendingConnectionViewModel pending, string decision, TimeSpan duration)
@@ -1061,20 +1080,20 @@ namespace MinimalFirewall
 
         public void CreateWildcardRule(PendingConnectionViewModel pending, WildcardRule newRule)
         {
-            _eventListenerService.SnoozeNotificationsForApp(pending.AppPath, TimeSpan.FromSeconds(5));
+            _eventListenerService.SnoozeNotificationsForApp(pending.AppPath, TimeSpan.FromSeconds(10));
             _eventListenerService.ClearPendingNotification(pending.AppPath, pending.Direction);
 
-            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.AddWildcardRule, newRule));
+            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.AddWildcardRule, newRule, "Saving wildcard definition..."));
 
-            string decision = newRule.Action.StartsWith("Block", StringComparison.OrdinalIgnoreCase) ? "Block" : "Allow";
-            var allowPayload = new ProcessPendingConnectionPayload
+            // Create the rules for this app from the wildcard itself, so they carry its tag and are
+            // removed with it, instead of a separate per-app rule (upstream).
+            var payload = new ApplyWildcardMatchPayload
             {
-                PendingConnection = pending,
-                Decision = decision,
-                Duration = default,
-                TrustPublisher = false
+                AppPath = pending.AppPath,
+                ServiceName = pending.ServiceName,
+                Rule = newRule
             };
-            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ProcessPendingConnection, allowPayload));
+            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ApplyWildcardMatch, payload, "Applying wildcard match..."));
 
             PendingConnections.Remove(pending);
         }

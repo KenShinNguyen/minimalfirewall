@@ -10,7 +10,7 @@ public sealed class FirewallActionsServiceLockdownTests
         var backend = new FakeFirewallBackend(FirewallPolicyState.Allow);
         var service = new TestableFirewallActionsService(backend);
 
-        service.ToggleLockdown();
+        Assert.True(service.ToggleLockdown());
 
         Assert.Equal(1, service.PrepareCalls);
         Assert.Equal(1, service.AuditEnableCalls);
@@ -32,7 +32,9 @@ public sealed class FirewallActionsServiceLockdownTests
             AuditPolicyVerifies = false
         };
 
-        service.ToggleLockdown();
+        Assert.False(service.ToggleLockdown());
+        Assert.Equal(2, service.PrepareCalls);
+        Assert.False(service.LastPreparedState);
 
         Assert.Equal(1, service.AuditEnableCalls);
         Assert.Equal(1, service.VerifyCalls);
