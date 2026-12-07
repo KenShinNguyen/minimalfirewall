@@ -94,4 +94,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create $env:TAG "dist/$env:ASSET_NAME" "dist/$env:ASSET_NAME.sha256" --repo $env:GITHUB_REPOSITORY --title "Minimal Firewall $env:TAG" --generate-notes --verify-tag
+        # If the release was already published from the GitHub web UI (which is
+        # what created the tag), attach the files to it instead of failing.
+        run: |
+          $files = @("dist/$env:ASSET_NAME", "dist/$env:ASSET_NAME.sha256")
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $env:TAG already exists; uploading assets to it."
+            gh release upload $env:TAG @files --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create $env:TAG @files --repo $env:GITHUB_REPOSITORY --title "Minimal Firewall $env:TAG" --generate-notes --verify-tag
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
