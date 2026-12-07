@@ -81,6 +81,44 @@ public sealed class WfpAuditPolicyCoordinatorTests
     }
 
     [Fact]
+    public void Enable_WithStaleStateWhereSubcategoryWasPreEnabledButIsNowOff_EnablesItAndRestoreDisablesIt()
+    {
+        var store = new InMemoryStateStore();
+        var preEnabled = new FakeBackend(true);
+        CreateCoordinator(preEnabled, store, out string guid);
+
+        // Seed state as if a different subcategory had been modified, leaving this one untouched.
+        store.Save(new WfpAuditRecoveryState(
+            DateTimeOffset.UtcNow,
+            [new WfpAuditSubcategorySnapshot(guid, WasFailureAuditingEnabledBeforeApp: true, ModifiedByApp: false)]));
+
+        var nowOff = new FakeBackend(false);
+        var second = new WfpAuditPolicyCoordinator(nowOff, store, [guid]);
+
+        second.EnableWithBaselineTracking();
+
+        Assert.True(nowOff.Enabled);
+        var item = Assert.Single(store.State!.Subcategories);
+        Assert.True(item.ModifiedByApp);
+        Assert.False(item.WasFailureAuditingEnabledBeforeApp);
+
+        second.RestoreBaseline();
+        Assert.False(nowOff.Enabled);
+        Assert.Null(store.State);
+    }
+
+    [Fact]
+    public void Enable_WhenOsRefusesChange_ThrowsSoCallerCanReportTheError()
+    {
+        var backend = new FakeBackend(false) { FailEnable = true };
+        var store = new InMemoryStateStore();
+        var coordinator = CreateCoordinator(backend, store);
+
+        Assert.Throws<InvalidOperationException>(() => coordinator.EnableWithBaselineTracking());
+        Assert.False(backend.Enabled);
+    }
+
+    [Fact]
     public void FileStoreLoad_WhenStateJsonIsCorrupted_ReturnsNullAndLogsWarning()
     {
         using var directory = new TemporaryDirectory();
@@ -126,10 +164,16 @@ public sealed class WfpAuditPolicyCoordinatorTests
     private static WfpAuditPolicyCoordinator CreateCoordinator(
         FakeBackend backend,
         InMemoryStateStore store) =>
-        new(
-            backend,
-            store,
-            [Guid.NewGuid().ToString("D")]);
+        CreateCoordinator(backend, store, out _);
+
+    private static WfpAuditPolicyCoordinator CreateCoordinator(
+        FakeBackend backend,
+        InMemoryStateStore store,
+        out string subcategoryGuid)
+    {
+        subcategoryGuid = Guid.NewGuid().ToString("D");
+        return new(backend, store, [subcategoryGuid]);
+    }
 
     private sealed class FakeBackend : IWfpAuditPolicyBackend
     {
@@ -138,13 +182,14 @@ public sealed class WfpAuditPolicyCoordinatorTests
         public bool Enabled { get; private set; }
         public int SetCalls { get; private set; }
         public bool FailDisable { get; set; }
+        public bool FailEnable { get; set; }
 
         public bool IsFailureAuditingEnabled(string subcategoryGuid) => Enabled;
 
         public bool SetFailureAuditing(string subcategoryGuid, bool enable)
         {
             SetCalls++;
-            if (!enable && FailDisable)
+            if ((!enable && FailDisable) || (enable && FailEnable))
             {
                 return false;
             }

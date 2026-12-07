@@ -101,7 +101,70 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[AdminTask ERROR] Failed to set WFP audit failure policy for {subcategoryGuid}: {ex.Message}");
+                Debug.WriteLine($"[AdminTask ERROR] AuditSetSystemPolicy failed for {subcategoryGuid}: {ex.Message}. Falling back to auditpol.exe.");
+            }
+
+            // Fallback: auditpol.exe is what older versions used, and it manages its own
+            // privileges. Some Windows 10 builds refuse the direct API call but accept this.
+            if (TrySetFailureAuditingWithAuditPol(subcategoryGuid, enable))
+            {
+                try
+                {
+                    bool nowEnabled = (ReadAuditPolicyForLease(subcategoryGuid) & AUDIT_FAILURE) == AUDIT_FAILURE;
+                    return nowEnabled == enable;
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[AdminTask ERROR] Could not re-read audit policy for {subcategoryGuid}: {ex.Message}");
+                    return false;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool TrySetFailureAuditingWithAuditPol(Guid subcategoryGuid, bool enable)
+        {
+            try
+            {
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = Path.Combine(Environment.SystemDirectory, "auditpol.exe"),
+                    Arguments = $"/set /subcategory:{subcategoryGuid:B} /failure:{(enable ? "enable" : "disable")}",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+
+                using var process = Process.Start(startInfo);
+                if (process == null)
+                {
+                    return false;
+                }
+
+                // Read both streams asynchronously so a full pipe cannot block the child.
+                var stdoutTask = process.StandardOutput.ReadToEndAsync();
+                var stderrTask = process.StandardError.ReadToEndAsync();
+
+                if (!process.WaitForExit(10000))
+                {
+                    try { process.Kill(); } catch { /* already exited */ }
+                    Debug.WriteLine("[AdminTask ERROR] auditpol.exe timed out.");
+                    return false;
+                }
+
+                if (process.ExitCode != 0)
+                {
+                    Debug.WriteLine($"[AdminTask ERROR] auditpol.exe exited with {process.ExitCode}: {stdoutTask.Result} {stderrTask.Result}");
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+            {
+                Debug.WriteLine($"[AdminTask ERROR] auditpol.exe could not be started: {ex.Message}");
                 return false;
             }
         }
@@ -167,6 +230,11 @@ namespace MinimalFirewall
 
         private static void WriteAuditPoliciesForLease(IReadOnlyList<AuditPolicySetting> settings)
         {
+            // AuditSetSystemPolicy needs SeSecurityPrivilege to be *enabled* in the token.
+            // An elevated administrator holds it, but it is disabled by default, so the call
+            // fails with ERROR_PRIVILEGE_NOT_HELD unless it is turned on first.
+            TryEnableSecurityPrivilege();
+
             var nativeSettings = settings.Select(setting => new AUDIT_POLICY_INFORMATION
             {
                 AuditSubCategoryGuid = setting.SubcategoryId,
@@ -180,6 +248,99 @@ namespace MinimalFirewall
                 throw new System.ComponentModel.Win32Exception(
                     error,
                     "AuditSetSystemPolicy failed while updating Windows Filtering Platform auditing.");
+            }
+        }
+
+        private const uint SE_PRIVILEGE_ENABLED = 0x00000002;
+        private const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
+        private const uint TOKEN_QUERY = 0x0008;
+        private static int _securityPrivilegeEnabled;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LUID
+        {
+            public uint LowPart;
+            public int HighPart;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TOKEN_PRIVILEGES_SINGLE
+        {
+            public uint PrivilegeCount;
+            public LUID Luid;
+            public uint Attributes;
+        }
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool LookupPrivilegeValue(string? systemName, string name, out LUID luid);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool AdjustTokenPrivileges(
+            IntPtr tokenHandle,
+            [MarshalAs(UnmanagedType.Bool)] bool disableAllPrivileges,
+            ref TOKEN_PRIVILEGES_SINGLE newState,
+            uint bufferLength,
+            IntPtr previousState,
+            IntPtr returnLength);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        private static void TryEnableSecurityPrivilege()
+        {
+            if (Volatile.Read(ref _securityPrivilegeEnabled) == 1)
+            {
+                return;
+            }
+
+            IntPtr token = IntPtr.Zero;
+            try
+            {
+                using var currentProcess = Process.GetCurrentProcess();
+                if (!OpenProcessToken(currentProcess.Handle, TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out token))
+                {
+                    Debug.WriteLine($"[AdminTask ERROR] OpenProcessToken failed: {Marshal.GetLastWin32Error()}");
+                    return;
+                }
+
+                if (!LookupPrivilegeValue(null, "SeSecurityPrivilege", out LUID luid))
+                {
+                    Debug.WriteLine($"[AdminTask ERROR] LookupPrivilegeValue failed: {Marshal.GetLastWin32Error()}");
+                    return;
+                }
+
+                var privileges = new TOKEN_PRIVILEGES_SINGLE
+                {
+                    PrivilegeCount = 1,
+                    Luid = luid,
+                    Attributes = SE_PRIVILEGE_ENABLED
+                };
+
+                bool adjusted = AdjustTokenPrivileges(token, false, ref privileges, 0, IntPtr.Zero, IntPtr.Zero);
+                int error = Marshal.GetLastWin32Error();
+                // AdjustTokenPrivileges returns true with ERROR_NOT_ALL_ASSIGNED (1300) when the token lacks the privilege.
+                if (adjusted && error == 0)
+                {
+                    Volatile.Write(ref _securityPrivilegeEnabled, 1);
+                }
+                else
+                {
+                    Debug.WriteLine($"[AdminTask ERROR] Could not enable SeSecurityPrivilege, Win32 error {error}.");
+                }
+            }
+            finally
+            {
+                if (token != IntPtr.Zero)
+                {
+                    CloseHandle(token);
+                }
             }
         }
 

@@ -130,11 +130,40 @@ public sealed class WfpAuditPolicyCoordinator
         WfpAuditRecoveryState? existingState = _stateStore.Load();
         if (existingState is not null)
         {
+            // Every tracked subcategory must end up enabled, including ones that were already
+            // on when the baseline was taken but have since been turned off (GPO refresh,
+            // another tool, an older app version). Otherwise Lockdown can never be verified.
+            var updated = new List<WfpAuditSubcategorySnapshot>(existingState.Subcategories.Count);
+            bool stateChanged = false;
             foreach (WfpAuditSubcategorySnapshot item in existingState.Subcategories)
             {
-                if (item.ModifiedByApp && !_backend.IsFailureAuditingEnabled(item.SubcategoryGuid))
+                if (_backend.IsFailureAuditingEnabled(item.SubcategoryGuid))
                 {
-                    _backend.SetFailureAuditing(item.SubcategoryGuid, enable: true);
+                    updated.Add(item);
+                    continue;
+                }
+
+                WfpAuditSubcategorySnapshot next = item.ModifiedByApp
+                    ? item
+                    : item with { WasFailureAuditingEnabledBeforeApp = false, ModifiedByApp = true };
+                if (!ReferenceEquals(next, item))
+                {
+                    stateChanged = true;
+                }
+
+                updated.Add(next);
+            }
+
+            if (stateChanged)
+            {
+                _stateStore.Save(existingState with { Subcategories = updated });
+            }
+
+            foreach (WfpAuditSubcategorySnapshot item in updated)
+            {
+                if (!_backend.IsFailureAuditingEnabled(item.SubcategoryGuid))
+                {
+                    EnableOrThrow(item.SubcategoryGuid);
                 }
             }
 
@@ -168,8 +197,18 @@ public sealed class WfpAuditPolicyCoordinator
         {
             if (item.ModifiedByApp)
             {
-                _backend.SetFailureAuditing(item.SubcategoryGuid, enable: true);
+                EnableOrThrow(item.SubcategoryGuid);
             }
+        }
+    }
+
+    private void EnableOrThrow(string subcategoryGuid)
+    {
+        if (!_backend.SetFailureAuditing(subcategoryGuid, enable: true))
+        {
+            throw new InvalidOperationException(
+                $"Windows refused to enable failure auditing for the Filtering Platform subcategory {subcategoryGuid}. " +
+                "Run Minimal Firewall as Administrator and check that no Group Policy or security software locks the audit policy.");
         }
     }
 
