@@ -25,7 +25,7 @@ public sealed class BackgroundFirewallTaskServiceObservabilityTests
             new object(),
             "observability-test"));
 
-        await service.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await service.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         Assert.Contains(
             scope.Logger.Entries,
@@ -55,7 +55,7 @@ public sealed class BackgroundFirewallTaskServiceObservabilityTests
             new DeleteSelectedRulePayload(),
             "Deleting rule"));
 
-        await service.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await service.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         string? failure = service.TakeLastOperationFailure();
         Assert.NotNull(failure);

@@ -21,7 +21,7 @@ public sealed class SafeAsyncRunnerTests
             "Operation",
             (id, ex) => completion.TrySetResult((id, ex)));
 
-        var result = await completion.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var result = await completion.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
         Assert.StartsWith("ERR-", result.Id);
         Assert.Equal("boom", result.Error.Message);
         var entry = Assert.Single(logger.Errors);
@@ -42,7 +42,7 @@ public sealed class SafeAsyncRunnerTests
             "Operation",
             (_, _) => called = true);
 
-        await Task.Delay(50);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
         completed.TrySetResult();
         await completed.Task;
         Assert.False(called);
@@ -61,21 +61,30 @@ public sealed class SafeAsyncRunnerTests
             async () => { Interlocked.Increment(ref executions); await release.Task; },
             logger, "Test", "Background", gate);
 
-        await Task.Delay(50);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
         SafeAsyncRunner.RunBackground(
             () => { Interlocked.Increment(ref executions); return Task.CompletedTask; },
             logger, "Test", "Background", gate);
 
         Assert.Equal(1, executions);
         release.TrySetResult();
-        await Task.Delay(50);
+        // The gate is released on a continuation scheduled after release completes;
+        // wait for it instead of assuming it runs within a fixed delay.
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            while (gate.IsInFlight && !timeout.IsCancellationRequested)
+            {
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+            }
+        }
         Assert.False(gate.IsInFlight);
 
         SafeAsyncRunner.RunBackground(
             () => { Interlocked.Increment(ref executions); return Task.CompletedTask; },
             logger, "Test", "Background", gate);
 
-        await Task.Delay(50);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.Equal(2, executions);
     }
 
