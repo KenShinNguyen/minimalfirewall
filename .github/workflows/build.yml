@@ -9,6 +9,8 @@ jobs:
   build:
     name: Build and test (windows-latest)
     runs-on: windows-latest
+    # A hung test must fail the job instead of holding the runner for 6 hours.
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -34,7 +36,7 @@ jobs:
       # Keep the same x64 platform so dotnet test resolves the MSBuild output
       # under bin\\x64\\Release.
       - name: Unit tests
-        run: dotnet test tests/MinimalFirewall.Tests/MinimalFirewall.Tests.csproj --no-build --no-restore --configuration Release --property:Platform=x64 --settings .github/coverage.runsettings --results-directory TestResults --collect:"Code Coverage;Format=Cobertura" --logger "console;verbosity=normal"
+        run: dotnet test tests/MinimalFirewall.Tests/MinimalFirewall.Tests.csproj --no-build --no-restore --configuration Release --property:Platform=x64 --settings .github/coverage.runsettings --results-directory TestResults --collect:"Code Coverage;Format=Cobertura" --logger "console;verbosity=normal" --blame-hang-timeout 10m
 
       - name: Summarize code coverage
         if: success()
