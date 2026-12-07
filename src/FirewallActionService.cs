@@ -53,6 +53,7 @@ namespace MinimalFirewall
 
         private const string CryptoRuleName = "Minimal Firewall System - Certificate Checks";
         private const string DhcpRuleName = "Minimal Firewall System - DHCP Client";
+        private const string NcsiRuleName = "Minimal Firewall System - Network Status (NCSI)";
         internal const string BlockAllOutboundRuleName = "Minimal Firewall System - Block All Outbound";
         internal const string BlockAllInboundRuleName = "Minimal Firewall System - Block All Inbound";
         private const string BlockAllDescription =
@@ -732,6 +733,39 @@ namespace MinimalFirewall
                 enable);
         }
 
+        // Windows decides "Internet access" vs "No Internet" by an HTTP probe sent from the
+        // Network Location Awareness service. Without this rule, Lockdown makes Windows report
+        // no network after every restart, and apps that trust that status refuse to go online.
+        private bool ManageNetworkStatusRule(bool enable)
+        {
+            return ManageSystemRule(
+                NcsiRuleName,
+                "Allows Windows Network Location Awareness (NlaSvc) to check Internet connectivity. Without it Windows reports 'No Internet' in Lockdown Mode.",
+                "svchost.exe",
+                "NlaSvc",
+                SystemFirewallRuleProtocol.Tcp,
+                "80,443", // Remote
+                "*",      // Local
+                enable);
+        }
+
+        /// <summary>
+        /// Re-applies the system rules Lockdown depends on. Called at startup when Lockdown is
+        /// already active, so installs that enabled Lockdown with an older version get rules
+        /// added since then (and any that were deleted come back).
+        /// </summary>
+        public void EnsureLockdownPrerequisitesOnStartup()
+        {
+            try
+            {
+                PrepareLockdownPrerequisites(enableLockdown: true);
+            }
+            catch (InvalidOperationException ex)
+            {
+                activityLogger.LogException("EnsureLockdownPrerequisitesOnStartup", ex);
+            }
+        }
+
         #region Block All Traffic
         // Ported from upstream deminimis/minimalfirewall PR #186 (2f4b435, b0a3fa8, 98ef9e2, 568c3ab).
         // Block rules take precedence over allow rules in Windows Firewall, so two program-less
@@ -1006,6 +1040,7 @@ namespace MinimalFirewall
         {
             if (!ManageCryptoServiceRule(enableLockdown) ||
                 !ManageDhcpClientRule(enableLockdown) ||
+                !ManageNetworkStatusRule(enableLockdown) ||
                 !ManageWslRules(enableLockdown))
             {
                 throw new InvalidOperationException(
