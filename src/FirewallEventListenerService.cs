@@ -343,6 +343,14 @@ namespace MinimalFirewall
                     return;
                 }
 
+                // ICMP handled by the kernel (e.g. a router pinging this PC over IPv6) is reported
+                // as the System process. No application rule can be made for it, so a popup would
+                // only come back on every packet.
+                if (IsKernelIcmpEvent(rawAppPath, protocol))
+                {
+                    return;
+                }
+
                 string serviceName = (xmlServiceName == "N/A" || string.IsNullOrEmpty(xmlServiceName)) ?
                                      string.Empty : xmlServiceName;
 
@@ -740,6 +748,20 @@ namespace MinimalFirewall
             }
 
             return new ConnectionEndpoints(localAddress, localPort, remoteAddress, remotePort);
+        }
+
+        internal static bool IsKernelIcmpEvent(string? rawAppPath, string? protocol)
+        {
+            if (!string.Equals(rawAppPath?.Trim(), "System", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            string value = protocol?.Trim() ?? string.Empty;
+            return value is "1" or "58" ||
+                   value.Equals("ICMP", StringComparison.OrdinalIgnoreCase) ||
+                   value.Equals("ICMPv4", StringComparison.OrdinalIgnoreCase) ||
+                   value.Equals("ICMPv6", StringComparison.OrdinalIgnoreCase);
         }
 
         private bool IsNetworkNoise(string remoteIp)
