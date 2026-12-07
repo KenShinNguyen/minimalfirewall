@@ -68,7 +68,16 @@ public sealed class SafeAsyncRunnerTests
 
         Assert.Equal(1, executions);
         release.TrySetResult();
-        await Task.Delay(50, TestContext.Current.CancellationToken);
+        // The gate is released on a continuation scheduled after release completes;
+        // wait for it instead of assuming it runs within a fixed delay.
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            while (gate.IsInFlight && !timeout.IsCancellationRequested)
+            {
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+            }
+        }
         Assert.False(gate.IsInFlight);
 
         SafeAsyncRunner.RunBackground(
