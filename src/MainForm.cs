@@ -262,6 +262,7 @@ namespace MinimalFirewall
             }
             if (MainViewModel.IsLockedDown)
             {
+                _actionsService.EnsureLockdownPrerequisitesOnStartup();
                 _eventListenerService.EnableAuditing();
                 _eventListenerService.Start();
 

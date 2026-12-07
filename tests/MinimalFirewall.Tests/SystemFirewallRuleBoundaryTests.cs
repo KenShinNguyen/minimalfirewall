@@ -65,6 +65,23 @@ public sealed class SystemFirewallRuleBoundaryTests
     }
 
     [Fact]
+    public void EnsureLockdownPrerequisitesOnStartup_EnsuresNetworkStatusRuleForNlaSvc()
+    {
+        var backend = new FakeSystemFirewallRuleBackend();
+        var service = new TestableFirewallActionsService(backend);
+
+        service.EnsureLockdownPrerequisitesOnStartup();
+
+        var ncsi = Assert.Single(backend.EnsureCalls, rule => rule.ServiceName == "NlaSvc");
+        Assert.Equal(SystemFirewallRuleDirection.Outbound, ncsi.Direction);
+        Assert.Equal(SystemFirewallRuleAction.Allow, ncsi.Action);
+        Assert.Equal(SystemFirewallRuleProtocol.Tcp, ncsi.Protocol);
+        Assert.Contains(backend.EnsureCalls, rule => rule.ServiceName == "Dhcp");
+        Assert.Contains(backend.EnsureCalls, rule => rule.ServiceName == "Dnscache");
+        Assert.Empty(backend.RemoveCalls);
+    }
+
+    [Fact]
     public void Mapper_MapsDirectionExplicitly()
     {
         Assert.Equal(NetFwTypeLib.NET_FW_RULE_DIRECTION_.NET_FW_RULE_DIR_OUT,
