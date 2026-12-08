@@ -44,7 +44,7 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
         {
-            System.Diagnostics.Debug.WriteLine($"[WARN] GetActiveProfileTypes failed: {ex.Message}");
+            AppLog.Report($"[WARN] GetActiveProfileTypes failed: {ex.Message}");
             return 0;
         }
         finally

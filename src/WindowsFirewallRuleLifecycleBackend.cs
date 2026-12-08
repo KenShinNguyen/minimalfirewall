@@ -45,7 +45,7 @@ private static List<string> GetRuleNamesAndRelease(Func<INetFwRule2, bool> predi
                     }
                     catch (Exception ex)
                     {
-                        Debug.WriteLine($"[WARN] Error checking rule predicate: {ex.Message}");
+                        AppLog.Report($"[WARN] Error checking rule predicate: {ex.Message}");
                     }
                     finally
                     {
@@ -137,23 +137,23 @@ public static void DeleteRulesByName(List<string> ruleNames)
                     }
                     catch (FileNotFoundException)
                     {
-                        Debug.WriteLine($"[WARN] DeleteRulesByName: Rule '{name}' not found for removal.");
+                        AppLog.Report($"[WARN] DeleteRulesByName: Rule '{name}' not found for removal.");
                     }
                     catch (COMException ex)
                     {
-                        Debug.WriteLine($"[ERROR] DeleteRulesByName ('{name}'): {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
+                        AppLog.Report($"[ERROR] DeleteRulesByName ('{name}'): {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
                         if (ex.HResult == E_ACCESSDENIED)
                         {
-                            Debug.WriteLine($"[ERROR] DeleteRulesByName ('{name}'): Access Denied.");
+                            AppLog.Report($"[ERROR] DeleteRulesByName ('{name}'): Access Denied.");
                         }
                         else if (ex.HResult == HRESULT_FROM_WIN32_ERROR_FILE_NOT_FOUND)
                         {
-                            Debug.WriteLine($"[WARN] DeleteRulesByName: Rule '{name}' not found (reported via COMException HResult).");
+                            AppLog.Report($"[WARN] DeleteRulesByName: Rule '{name}' not found (reported via COMException HResult).");
                         }
                     }
                     catch (Exception ex)
                     {
-                        Debug.WriteLine($"[ERROR] DeleteRulesByName ('{name}'): Unexpected error during removal. Type: {ex.GetType().Name}. Message: {ex.Message}");
+                        AppLog.Report($"[ERROR] DeleteRulesByName ('{name}'): Unexpected error during removal. Type: {ex.GetType().Name}. Message: {ex.Message}");
                     }
                 }
             }
@@ -200,12 +200,12 @@ private static void DeleteAllMfwRulesCore()
                  rule.Grouping == MFWConstants.WildcardRuleGroup)
             );
 
-            Debug.WriteLine($"[INFO] DeleteAllMfwRules: Identified {rulesToRemove.Count} MFW rules for deletion.");
+            AppLog.Report($"[INFO] DeleteAllMfwRules: Identified {rulesToRemove.Count} MFW rules for deletion.");
 
             if (rulesToRemove.Count > 0)
             {
                 DeleteRulesByName(rulesToRemove);
-                Debug.WriteLine($"[INFO] DeleteAllMfwRules: Requested deletion of {rulesToRemove.Count} MFW rules.");
+                AppLog.Report($"[INFO] DeleteAllMfwRules: Requested deletion of {rulesToRemove.Count} MFW rules.");
             }
         }
 
@@ -239,11 +239,11 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
             }
             catch (FileNotFoundException)
             {
-                Debug.WriteLine($"[WARN] {callerName}: Rule '{ruleName}' not found.");
+                AppLog.Report($"[WARN] {callerName}: Rule '{ruleName}' not found.");
             }
             catch (COMException ex)
             {
-                Debug.WriteLine($"[ERROR] {callerName} ('{ruleName}'): {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
+                AppLog.Report($"[ERROR] {callerName} ('{ruleName}'): {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
             }
             finally
             {
@@ -402,7 +402,7 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
                 foreach (var target in renamed)
                 {
                     try { target.Rule.Name = target.OriginalName; }
-                    catch (COMException ex) { Debug.WriteLine($"[ERROR] DeleteExactRules: could not restore name '{target.OriginalName}': {ex.Message}"); }
+                    catch (COMException ex) { AppLog.Report($"[ERROR] DeleteExactRules: could not restore name '{target.OriginalName}': {ex.Message}"); }
                 }
 
                 throw;

@@ -40,7 +40,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[ERROR] Failed to load temporary rules: {ex.Message}");
+                AppLog.Report($"[ERROR] Failed to load temporary rules: {ex.Message}");
             }
             return new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         }
@@ -63,7 +63,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"[ERROR] Failed to save temporary rules: {ex.Message}");
+                    AppLog.Report($"[ERROR] Failed to save temporary rules: {ex.Message}");
                 }
             }
         }

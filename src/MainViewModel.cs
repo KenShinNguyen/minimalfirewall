@@ -259,7 +259,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine(
+                    AppLog.Report(
                         $"[WARN] ResolveProcessInfo failed to read main module " +
                         $"for PID {pid}: {ex.Message}");
 
@@ -278,7 +278,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] ResolveProcessInfo failed for PID {pid}: {ex.Message}");
+                AppLog.Report($"[WARN] ResolveProcessInfo failed for PID {pid}: {ex.Message}");
                 return ("Unknown", string.Empty, string.Empty);
             }
         }
@@ -336,7 +336,7 @@ namespace MinimalFirewall
                             catch (Exception ex)
                             {
                                 anyResolveFailed = true;
-                                Debug.WriteLine($"[WARN] DNS Refresh: Failed to resolve '{domain}'. Keeping old IPs. {ex.Message}");
+                                AppLog.Report($"[WARN] DNS Refresh: Failed to resolve '{domain}'. Keeping old IPs. {ex.Message}");
                             }
                         }
 

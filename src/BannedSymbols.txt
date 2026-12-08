@@ -1,0 +1,5 @@
+M:System.Diagnostics.Debug.WriteLine(System.String);Removed from Release builds, so the message is lost. Use AppLog.Report.
+M:System.Diagnostics.Debug.WriteLine(System.Object);Removed from Release builds, so the message is lost. Use AppLog.Report.
+M:System.Diagnostics.Debug.WriteLine(System.String,System.String);Removed from Release builds, so the message is lost. Use AppLog.Report.
+M:System.Diagnostics.Debug.WriteLine(System.String,System.Object[]);Removed from Release builds, so the message is lost. Use AppLog.Report.
+M:System.Diagnostics.Debug.Write(System.String);Removed from Release builds, so the message is lost. Use AppLog.Report.

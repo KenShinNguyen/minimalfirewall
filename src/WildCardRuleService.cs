@@ -167,7 +167,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
-                Debug.WriteLine("[ERROR] Failed to load wildcard rules: " + ex.Message);
+                AppLog.Report("[ERROR] Failed to load wildcard rules: " + ex.Message);
                 _rules = [];
                 _regexCache.Clear();
             }
@@ -186,7 +186,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Debug.WriteLine("[ERROR] Failed to save wildcard rules: " + ex.Message);
+                AppLog.Report("[ERROR] Failed to save wildcard rules: " + ex.Message);
             }
         }
 
@@ -221,7 +221,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"[Wildcard Cache] Invalid folder regex for {rule.FolderPath}: {ex.Message}");
+                    AppLog.Report($"[Wildcard Cache] Invalid folder regex for {rule.FolderPath}: {ex.Message}");
                 }
             }
 
@@ -236,7 +236,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[Wildcard Cache] Invalid exe regex for {rule.ExeName}: {ex.Message}");
+                AppLog.Report($"[Wildcard Cache] Invalid exe regex for {rule.ExeName}: {ex.Message}");
             }
 
             _regexCache[rule] = (folderRegex, exeRegex);

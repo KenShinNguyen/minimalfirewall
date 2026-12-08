@@ -177,7 +177,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] PathResolver failed to build DOS device map: {ex.Message}");
+                AppLog.Report($"[WARN] PathResolver failed to build DOS device map: {ex.Message}");
             }
 
             // Tokens must be REAL Windows environment variables: import expands them
@@ -206,7 +206,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"[WARN] PathResolver failed to map special folder {folder}: {ex.Message}");
+                    AppLog.Report($"[WARN] PathResolver failed to map special folder {folder}: {ex.Message}");
                 }
             }
         }
@@ -242,7 +242,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] ConvertFromEnvironmentPath failed: {ex.Message}");
+                AppLog.Report($"[WARN] ConvertFromEnvironmentPath failed: {ex.Message}");
                 return environmentPath;
             }
         }
@@ -279,7 +279,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] NormalizePath failed to expand environment variables: {ex.Message}");
+                AppLog.Report($"[WARN] NormalizePath failed to expand environment variables: {ex.Message}");
                 return path;
             }
 
@@ -300,7 +300,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"[WARN] NormalizePath failed to resolve actual file casing: {ex.Message}");
+                    AppLog.Report($"[WARN] NormalizePath failed to resolve actual file casing: {ex.Message}");
                 }
             }
 
@@ -316,7 +316,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] NormalizePath failed to get full path: {ex.Message}");
+                AppLog.Report($"[WARN] NormalizePath failed to get full path: {ex.Message}");
                 return path;
             }
         }

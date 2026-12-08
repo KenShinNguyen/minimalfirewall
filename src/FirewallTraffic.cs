@@ -63,7 +63,7 @@ namespace Firewall.Traffic
 
             if (retVal != 0 && retVal != ERROR_INSUFFICIENT_BUFFER)
             {
-                Debug.WriteLine($"[ERROR] GetExtendedTcpTable sizing failed: {retVal}, Win32: {Marshal.GetLastWin32Error()}");
+                AppLog.Report($"[ERROR] GetExtendedTcpTable sizing failed: {retVal}, Win32: {Marshal.GetLastWin32Error()}");
                 return [];
             }
 
@@ -106,7 +106,7 @@ namespace Firewall.Traffic
                     }
                     else
                     {
-                        Debug.WriteLine($"[ERROR] GetExtendedTcpTable fetch failed: {retVal}");
+                        AppLog.Report($"[ERROR] GetExtendedTcpTable fetch failed: {retVal}");
                         return [];
                     }
                 }

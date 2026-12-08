@@ -89,7 +89,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[IconService] Failed to create default icon: {ex.Message}");
+                AppLog.Report($"[IconService] Failed to create default icon: {ex.Message}");
             }
         }
 
@@ -122,7 +122,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[IconService] Failed to create system icon: {ex.Message}");
+                AppLog.Report($"[IconService] Failed to create system icon: {ex.Message}");
                 _systemIconIndex = _defaultIconIndex;
             }
         }
@@ -169,7 +169,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[IconService] SHGetFileInfo failed for {filePath}: {ex.Message}");
+                AppLog.Report($"[IconService] SHGetFileInfo failed for {filePath}: {ex.Message}");
             }
             finally
             {
@@ -193,7 +193,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[IconService] Fallback icon extraction failed for {filePath}: {ex.Message}");
+                AppLog.Report($"[IconService] Fallback icon extraction failed for {filePath}: {ex.Message}");
             }
 
             _iconCache[filePath] = _systemIconIndex;

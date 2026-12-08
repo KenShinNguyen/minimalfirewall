@@ -60,7 +60,7 @@ namespace MinimalFirewall
             }
             catch (ManagementException ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[SENTRY ERROR] Failed to start WMI watcher: {ex.Message}");
+                AppLog.Report($"[SENTRY ERROR] Failed to start WMI watcher: {ex.Message}");
             }
         }
 
@@ -82,7 +82,7 @@ namespace MinimalFirewall
             }
             catch (ManagementException ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[SENTRY ERROR] Failed to stop WMI watcher: {ex.Message}");
+                AppLog.Report($"[SENTRY ERROR] Failed to stop WMI watcher: {ex.Message}");
             }
             finally
             {
@@ -141,7 +141,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[SENTRY ERROR] Failed to parse WMI event: {ex.Message}");
+                AppLog.Report($"[SENTRY ERROR] Failed to parse WMI event: {ex.Message}");
             }
         }
 
@@ -194,7 +194,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine($"[SENTRY ERROR] Rule lookup failed for {changeEvent.Name}: {ex.Message}");
+                    AppLog.Report($"[SENTRY ERROR] Rule lookup failed for {changeEvent.Name}: {ex.Message}");
                 }
 
                 if (ruleVm != null)
@@ -210,7 +210,7 @@ namespace MinimalFirewall
                 }
                 else if (changeEvent.Type != ChangeType.Deleted)
                 {
-                    System.Diagnostics.Debug.WriteLine($"[SENTRY WARN] Dropped {changeEvent.Type} event for '{changeEvent.Name}': rule could not be fetched.");
+                    AppLog.Report($"[SENTRY WARN] Dropped {changeEvent.Type} event for '{changeEvent.Name}': rule could not be fetched.");
                 }
             }
 

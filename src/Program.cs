@@ -136,7 +136,7 @@ namespace MinimalFirewall
             }
             catch (Exception writeFailure)
             {
-                System.Diagnostics.Debug.WriteLine($"[ERROR] Could not write crash log: {writeFailure.Message}");
+                AppLog.Report($"[ERROR] Could not write crash log: {writeFailure.Message}");
                 return null;
             }
         }

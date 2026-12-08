@@ -328,7 +328,7 @@ namespace MinimalFirewall
             {
                 try
                 {
-                    System.Diagnostics.Debug.WriteLine(
+                    AppLog.Report(
                         $"[BackgroundFirewallTaskService] Failed to log {callbackName} subscriber error: {loggingException}");
                 }
                 catch

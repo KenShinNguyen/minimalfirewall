@@ -66,7 +66,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"[ERROR] Failed to load rule timestamps: {ex.Message}");
+                    AppLog.Report($"[ERROR] Failed to load rule timestamps: {ex.Message}");
                     _timestamps = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
                 }
             }
@@ -164,7 +164,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"[ERROR] Failed to save rule timestamps: {ex.Message}");
+                    AppLog.Report($"[ERROR] Failed to save rule timestamps: {ex.Message}");
                 }
             }
         }

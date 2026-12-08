@@ -776,7 +776,7 @@ public sealed class ApplicationsControl : UserControl
         {
             if (!IsDisposed && !Disposing)
             {
-                Debug.WriteLine(
+                AppLog.Report(
                     $"[WARN] ApplicationsControl could not calculate the file hash: {ex.Message}");
 
                 Messenger.MessageBox(
@@ -823,7 +823,7 @@ public sealed class ApplicationsControl : UserControl
         }
         catch (Exception ex)
         {
-            Debug.WriteLine(
+            AppLog.Report(
                 $"[WARN] ApplicationsControl could not open {description}: {ex.Message}");
 
             Messenger.MessageBox(

@@ -102,7 +102,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] Background UWP cache refresh failed: {ex.Message}");
+                AppLog.Report($"[WARN] Background UWP cache refresh failed: {ex.Message}");
             }
             finally
             {
@@ -122,7 +122,7 @@ namespace MinimalFirewall
                     string reason = queryResult.Error
                         ?? queryResult.Exception?.Message
                         ?? "The query backend returned no rule snapshot data.";
-                    Debug.WriteLine($"[WARN] GetAllRuleSnapshots failed: {reason}");
+                    AppLog.Report($"[WARN] GetAllRuleSnapshots failed: {reason}");
                     return new MfwRuleFetchResult(false, []);
                 }
 
@@ -452,7 +452,7 @@ namespace MinimalFirewall
             var rules = await GetMfwRulesAsync(CancellationToken.None);
             if (rules == null)
             {
-                Debug.WriteLine("[ERROR] CheckMfwRuleStatus: GetMfwRulesAsync() returned null unexpectedly.");
+                AppLog.Report("[ERROR] CheckMfwRuleStatus: GetMfwRulesAsync() returned null unexpectedly.");
                 return MfwRuleStatus.None;
             }
 

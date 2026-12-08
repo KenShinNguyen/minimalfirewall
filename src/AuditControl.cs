@@ -197,7 +197,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] ApplySearchFilter failed: {ex.Message}");
+                AppLog.Report($"[WARN] ApplySearchFilter failed: {ex.Message}");
             }
         }
 

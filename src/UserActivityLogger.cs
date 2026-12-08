@@ -134,7 +134,10 @@ namespace MinimalFirewall
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     // Fallback to system debug listener
+                    // The logger cannot log its own failure; the debugger is the only place left.
+                    #pragma warning disable RS0030
                     Debug.WriteLine($"[FATAL DEBUG LOGGING ERROR] {ex.Message}");
+                    #pragma warning restore RS0030
                 }
             }
         }
