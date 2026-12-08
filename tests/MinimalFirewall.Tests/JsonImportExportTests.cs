@@ -223,6 +223,91 @@ public sealed class JsonImportExportTests
         Assert.Empty(payload.WildcardRules);
     }
 
+    [Theory]
+    [InlineData("System")]
+    [InlineData("system")]
+    public void ExportContainer_KernelRule_RoundTripsAsTheKernelName(string kernelName)
+    {
+        // 2.8.7 exported the kernel as "%ProgramFiles%\MinimalFirewall\System".
+        string exported = PathResolver.ConvertToEnvironmentPath(PathResolver.NormalizePath(kernelName));
+        Assert.Equal("System", exported);
+
+        var source = new ExportContainer
+        {
+            AdvancedRules = [new AdvancedRuleViewModel { Name = "MFW - Kernel", ApplicationName = exported }]
+        };
+
+        string json = JsonSerializer.Serialize(source, ExportContainerJsonContext.Default.ExportContainer);
+        var roundTrip = JsonSerializer.Deserialize(json, ExportContainerJsonContext.Default.ExportContainer);
+
+        Assert.NotNull(roundTrip);
+        Assert.Equal("System", PathResolver.ConvertFromEnvironmentPath(roundTrip!.AdvancedRules[0].ApplicationName));
+    }
+
+    [Fact]
+    public async Task ExportThenImport_KernelRule_IsRecreatedWithApplicationNameSystem()
+    {
+        var sourceBackend = new InMemoryFirewallBackend();
+        sourceBackend.Seed(new FirewallRuleSnapshot(
+            "MFW - Core Networking - IPv6", "", true, (int)Directions.Outgoing, true, 41, "System", "",
+            "*", "*", "*", "*", 0x7FFFFFFF, MFWConstants.MainRuleGroup, "All", ""));
+        using var sourceWildcard = CreateWildcardService();
+        string storage = Path.Combine(Path.GetTempPath(), $"mfw-json-kernel-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(storage);
+        string json;
+        try
+        {
+            var sourceData = new FirewallDataService(
+                sourceWildcard,
+                new UwpService(Path.Combine(storage, "uwp_apps.json")),
+                new RuleTimestampService(Path.Combine(storage, "timestamps.json")),
+                sourceBackend);
+            using var sourceActions = new FirewallActionsService(
+                new UserActivityLogger(),
+                null!,
+                null!,
+                null!,
+                sourceWildcard,
+                sourceData,
+                sourceBackend,
+                sourceBackend,
+                sourceBackend,
+                sourceBackend,
+                sourceBackend);
+
+            json = await sourceActions.ExportAllMfwRulesAsync();
+        }
+        finally
+        {
+            Directory.Delete(storage, recursive: true);
+        }
+
+        var exported = JsonSerializer.Deserialize(json, ExportContainerJsonContext.Default.ExportContainer);
+        Assert.NotNull(exported);
+        var exportedRule = Assert.Single(exported!.AdvancedRules);
+        Assert.Equal("System", exportedRule.ApplicationName);
+
+        var targetBackend = new InMemoryFirewallBackend();
+        using var targetWildcard = CreateWildcardService();
+        using var targetActions = CreateActionsService(targetBackend, targetWildcard);
+        using var queue = new BackgroundFirewallTaskService(
+            targetActions,
+            new UserActivityLogger(),
+            targetWildcard,
+            CreateDataService(targetBackend, targetWildcard));
+        targetActions.BackgroundTaskService = queue;
+
+        bool accepted = targetActions.EnqueueImportTasks(json, replace: false, out int advancedCount, out _);
+        Assert.True(accepted);
+        Assert.Equal(1, advancedCount);
+
+        await queue.WhenIdleAsync();
+
+        var imported = Assert.Single(targetBackend.Rules, rule => rule.Name == "MFW - Core Networking - IPv6");
+        Assert.Equal("System", imported.ApplicationName);
+        Assert.Equal(41, imported.Protocol);
+    }
+
     private static WildcardRuleService CreateWildcardService()
         => new(Path.Combine(Path.GetTempPath(), $"mfw-json-wild-{Guid.NewGuid():N}.json"));
 
