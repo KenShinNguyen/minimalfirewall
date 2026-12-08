@@ -42,11 +42,19 @@ public sealed class SafeAsyncRunnerTests
             "Operation",
             (_, _) => called = true);
 
-        await Task.Delay(50, TestContext.Current.CancellationToken);
+        // RunUi is fire-and-forget: wait for its log entry instead of a fixed 50 ms, which lost
+        // the race on a busy CI runner.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!logger.DebugSnapshot().Any(message => message.Contains("cancelled", StringComparison.OrdinalIgnoreCase)) &&
+               DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
         completed.TrySetResult();
         await completed.Task;
         Assert.False(called);
-        Assert.Contains(logger.DebugMessages, message => message.Contains("cancelled", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(logger.DebugSnapshot(), message => message.Contains("cancelled", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -92,11 +100,19 @@ public sealed class SafeAsyncRunnerTests
     {
         public AppLogLevel MinimumLevel { get; set; } = AppLogLevel.Debug;
         public List<string> DebugMessages { get; } = [];
+
+        public string[] DebugSnapshot()
+        {
+            lock (DebugMessages)
+            {
+                return DebugMessages.ToArray();
+            }
+        }
         public List<(string ErrorId, Exception Exception)> Errors { get; } = [];
 
         public void Log(AppLogLevel level, string category, string message, Exception? exception = null, string? errorId = null)
         {
-            if (level == AppLogLevel.Debug) DebugMessages.Add(message);
+            if (level == AppLogLevel.Debug) { lock (DebugMessages) { DebugMessages.Add(message); } }
             if (level == AppLogLevel.Error && exception is not null) Errors.Add((errorId ?? string.Empty, exception));
         }
     }
