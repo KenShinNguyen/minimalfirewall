@@ -465,11 +465,18 @@ namespace MinimalFirewall
         private readonly string? _appName;
         private readonly string? _appPath;
         private readonly string _taskName;
+        private readonly Func<string, LocationSecurityResult> _checkLocation;
 
         public StartupService()
+            : this(Environment.ProcessPath)
+        {
+        }
+
+        internal StartupService(string? appPath, Func<string, LocationSecurityResult>? checkLocation = null)
         {
             _appName = Assembly.GetExecutingAssembly().GetName().Name;
-            _appPath = Environment.ProcessPath;
+            _appPath = appPath;
+            _checkLocation = checkLocation ?? (path => SecureLocationInspector.CheckExecutable(path));
             if (_appName != null)
             {
                 _taskName = _appName + " Startup";
@@ -480,11 +487,24 @@ namespace MinimalFirewall
             }
         }
 
-        public void SetStartup(bool isEnabled)
+        /// <summary>
+        /// Whether a standard user could change the executable or its folder. The startup task
+        /// runs it with the highest privileges and no UAC prompt, so it must not be created then.
+        /// </summary>
+        public LocationSecurityResult CheckExecutableLocation()
+            => string.IsNullOrEmpty(_appPath)
+                ? LocationSecurityResult.Insecure("The program path is unknown.")
+                : _checkLocation(_appPath);
+
+        /// <summary>
+        /// Creates or removes the logon task. Returns false when the task was not created because
+        /// the executable's location is not protected (see <see cref="CheckExecutableLocation"/>).
+        /// </summary>
+        public bool SetStartup(bool isEnabled)
         {
             if (string.IsNullOrEmpty(_appName) || string.IsNullOrEmpty(_appPath))
             {
-                return;
+                return false;
             }
 
             try
@@ -502,6 +522,13 @@ namespace MinimalFirewall
 
             if (isEnabled)
             {
+                var location = CheckExecutableLocation();
+                if (!location.IsSecure)
+                {
+                    AppLog.Current.Warning("Startup", $"Not creating the elevated logon task: {location.Problem}");
+                    return false;
+                }
+
                 string arguments = $"/create /tn \"{_taskName}\" /tr \"\\\"{_appPath}\\\" -tray\" /sc onlogon /rl highest /f";
                 Execute("schtasks.exe", arguments, out _, out _);
             }
@@ -510,6 +537,54 @@ namespace MinimalFirewall
                 string arguments = $"/delete /tn \"{_taskName}\" /f";
                 Execute("schtasks.exe", arguments, out _, out _);
             }
+
+            return true;
+        }
+
+        /// <summary>Executable path the logon task starts, or null when there is no task or it cannot be read.</summary>
+        public string? GetStartupTaskExecutablePath()
+        {
+            if (string.IsNullOrEmpty(_taskName))
+            {
+                return null;
+            }
+
+            string arguments = $"/query /tn \"{_taskName}\" /v /fo CSV /nh";
+            Execute("schtasks.exe", arguments, out string? output, out string? error);
+
+            if (!string.IsNullOrEmpty(error) || string.IsNullOrEmpty(output))
+            {
+                Debug.WriteLine($"[Startup] Could not query task '{_taskName}'. It might not exist. Error: {error}");
+                return null;
+            }
+
+            return ParseTaskExecutablePath(output);
+        }
+
+        internal static string? ParseTaskExecutablePath(string output)
+        {
+            foreach (var part in output.Split('"'))
+            {
+                if (part.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    return part;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>Whether the logon task starts this executable (not another copy).</summary>
+        public bool StartupTaskTargetsThisExecutable()
+        {
+            if (string.IsNullOrEmpty(_appPath))
+            {
+                return false;
+            }
+
+            string? storedPath = GetStartupTaskExecutablePath();
+            return storedPath != null &&
+                   PathResolver.NormalizePath(storedPath).Equals(PathResolver.NormalizePath(_appPath), StringComparison.OrdinalIgnoreCase);
         }
 
         public void VerifyAndCorrectStartupTaskPath()
@@ -519,30 +594,11 @@ namespace MinimalFirewall
                 return;
             }
 
-            string arguments = $"/query /tn \"{_taskName}\" /v /fo CSV /nh";
-            Execute("schtasks.exe", arguments, out string? output, out string? error);
-
-            if (!string.IsNullOrEmpty(error) || string.IsNullOrEmpty(output))
-            {
-                Debug.WriteLine($"[Startup] Could not query task '{_taskName}'. It might not exist. Error: {error}");
-                return;
-            }
             try
             {
-                var parts = output.Split('"');
-                string storedPath = string.Empty;
-                foreach (var part in parts)
-                {
-                    if (part.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                    {
-                        storedPath = part;
-                        break;
-                    }
-                }
-
+                string? storedPath = GetStartupTaskExecutablePath();
                 if (string.IsNullOrEmpty(storedPath))
                 {
-                    Debug.WriteLine($"[Startup] Could not parse executable path from schtasks output: {output}");
                     return;
                 }
 
@@ -551,6 +607,8 @@ namespace MinimalFirewall
 
                 if (!normalizedStoredPath.Equals(normalizedCurrentPath, StringComparison.OrdinalIgnoreCase))
                 {
+                    // SetStartup refuses an unprotected location, so a portable copy can never
+                    // take the task over from an installed one.
                     Debug.WriteLine($"[Startup] Mismatch detected. Stored: '{normalizedStoredPath}', Current: '{normalizedCurrentPath}'. Correcting task.");
                     SetStartup(true);
                 }
