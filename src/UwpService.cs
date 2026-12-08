@@ -83,7 +83,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"[ERROR] Failed to fetch UWP apps via PowerShell: {ex.Message}");
+                    AppLog.Report($"[ERROR] Failed to fetch UWP apps via PowerShell: {ex.Message}");
                 }
 
                 if (token.IsCancellationRequested) return [];
@@ -110,7 +110,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
-                Debug.WriteLine("[ERROR] Failed to load UWP cache: " + ex.Message);
+                AppLog.Report("[ERROR] Failed to load UWP cache: " + ex.Message);
             }
             finally
             {
@@ -129,7 +129,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Debug.WriteLine("[ERROR] Failed to save UWP cache: " + ex.Message);
+                AppLog.Report("[ERROR] Failed to save UWP cache: " + ex.Message);
             }
             finally
             {

@@ -312,7 +312,7 @@ namespace MinimalFirewall
                 // A popup for an unknown direction would create a rule for the wrong direction.
                 if (direction is not (DirectionInbound or DirectionOutbound))
                 {
-                    Debug.WriteLine($"[EventListener] Suppressed 5157 event: direction unknown (layer '{layerId}').");
+                    AppLog.Report($"[EventListener] Suppressed 5157 event: direction unknown (layer '{layerId}').");
                     return;
                 }
 
@@ -703,7 +703,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"[WARN] IsInExcludedFolder failed for excluded folder '{excludedFolder}': {ex.Message}");
+                    AppLog.Report($"[WARN] IsInExcludedFolder failed for excluded folder '{excludedFolder}': {ex.Message}");
                 }
             }
 
@@ -937,11 +937,11 @@ namespace MinimalFirewall
             }
             catch (XmlException ex)
             {
-                Debug.WriteLine($"[XML PARSE ERROR] {ex.Message}");
+                AppLog.Report($"[XML PARSE ERROR] {ex.Message}");
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[UNEXPECTED XML ERROR] {ex.Message}");
+                AppLog.Report($"[UNEXPECTED XML ERROR] {ex.Message}");
             }
             return string.Empty;
         }

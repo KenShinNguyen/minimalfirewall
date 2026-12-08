@@ -94,7 +94,7 @@ public sealed class FileWfpAuditStateStore : IWfpAuditStateStore
     {
         try
         {
-            Debug.WriteLine($"[WFP State Store] Failed to record a recovery-state read error: {exception.Message}");
+            AppLog.Report($"[WFP State Store] Failed to record a recovery-state read error: {exception.Message}");
         }
         catch
         {

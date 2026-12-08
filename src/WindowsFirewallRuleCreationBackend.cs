@@ -154,13 +154,13 @@ public sealed class WindowsFirewallRuleCreationBackend : IFirewallRuleCreationBa
                 if (candidateSnapshot.IsEnabled && existing == disabledCandidate)
                 {
                     existingRule.Enabled = true;
-                    System.Diagnostics.Debug.WriteLine($"[INFO] CreateRule: re-enabled disabled duplicate '{existing.Name}'.");
+                    AppLog.Report($"[INFO] CreateRule: re-enabled disabled duplicate '{existing.Name}'.");
                     return true;
                 }
             }
             catch (COMException ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[WARN] CreateRule: could not inspect a firewall rule. {ex.Message}");
+                AppLog.Report($"[WARN] CreateRule: could not inspect a firewall rule. {ex.Message}");
             }
             finally
             {

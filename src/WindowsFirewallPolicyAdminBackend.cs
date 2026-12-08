@@ -32,26 +32,26 @@ public sealed class WindowsFirewallPolicyAdminBackend : IFirewallPolicyAdminBack
             }
 
             fwMgr.RestoreDefaults();
-            Debug.WriteLine("[AdminTask] Firewall reset to defaults using COM interface.");
+            AppLog.Report("[AdminTask] Firewall reset to defaults using COM interface.");
             return FirewallPolicyAdminResult.Success();
         }
         catch (COMException ex)
         {
-            Debug.WriteLine($"[AdminTask ERROR] Firewall reset COM operation failed: {ex.Message}");
+            AppLog.Report($"[AdminTask ERROR] Firewall reset COM operation failed: {ex.Message}");
             return FirewallPolicyAdminResult.Failure(
                 $"Windows Firewall reset failed. {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)}",
                 ex);
         }
         catch (UnauthorizedAccessException ex)
         {
-            Debug.WriteLine($"[AdminTask ERROR] Firewall reset access denied: {ex.Message}");
+            AppLog.Report($"[AdminTask ERROR] Firewall reset access denied: {ex.Message}");
             return FirewallPolicyAdminResult.Failure(
                 $"Windows Firewall reset failed. {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)}",
                 ex);
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"[AdminTask ERROR] Firewall reset failed: {ex.Message}");
+            AppLog.Report($"[AdminTask ERROR] Firewall reset failed: {ex.Message}");
             return FirewallPolicyAdminResult.Failure(
                 "Windows Firewall reset failed.",
                 ex);

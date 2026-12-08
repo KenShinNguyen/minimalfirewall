@@ -100,7 +100,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Debug.WriteLine($"[INFO] Signer extraction failed for {filePath}: {ex.Message}");
+                AppLog.Report($"[INFO] Signer extraction failed for {filePath}: {ex.Message}");
                 return false;
             }
 
@@ -142,7 +142,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
-                Debug.WriteLine($"[INFO] Strong signer extraction failed for {filePath}: {ex.Message}");
+                AppLog.Report($"[INFO] Strong signer extraction failed for {filePath}: {ex.Message}");
                 return null;
             }
         }
@@ -226,7 +226,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[ERROR] WinVerifyTrust failed for {filePath}: {ex.Message}");
+                AppLog.Report($"[ERROR] WinVerifyTrust failed for {filePath}: {ex.Message}");
                 return false;
             }
             finally

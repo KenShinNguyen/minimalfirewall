@@ -40,7 +40,7 @@ public static class FirewallPolicyGuard
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine(
+            AppLog.Report(
                 $"[ERROR] FirewallPolicyGuard.TryGetToggleAction: {ex.GetType().Name}: {ex.Message}");
 
             targetAction = default;
@@ -62,7 +62,7 @@ public static class FirewallPolicyGuard
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine(
+            AppLog.Report(
                 $"[ERROR] FirewallPolicyGuard.TrySetDefaultOutboundAction: {ex.GetType().Name}: {ex.Message}");
 
             result = null;
@@ -91,7 +91,7 @@ public static class FirewallPolicyGuard
         {
             // Lockdown toggling is fail-safe: a backend read/write failure must never
             // be interpreted as a successful policy transition.
-            System.Diagnostics.Debug.WriteLine(
+            AppLog.Report(
                 $"[ERROR] FirewallPolicyGuard.TryToggle: {ex.GetType().Name}: {ex.Message}");
 
             result = null;

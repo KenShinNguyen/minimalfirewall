@@ -162,8 +162,11 @@ public sealed class RotatingFileAppLogger : IAppLogger
     {
         try
         {
+            // The logger cannot log its own failure; the debugger is the only place left.
+            #pragma warning disable RS0030
             System.Diagnostics.Debug.WriteLine(
                 $"[LoggerFallback] Failed to write a log entry: {exception}");
+            #pragma warning restore RS0030
         }
         catch
         {

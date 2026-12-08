@@ -434,3 +434,6 @@ FodyWeavers.xsd
 
 
 *.py
+
+# Analyzer config, not a scratch file
+!src/BannedSymbols.txt

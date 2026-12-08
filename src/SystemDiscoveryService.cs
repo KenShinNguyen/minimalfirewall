@@ -50,7 +50,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex) when (ex is ManagementException or System.Runtime.InteropServices.COMException)
             {
-                Debug.WriteLine("WMI Query failed: " + ex.Message);
+                AppLog.Report("WMI Query failed: " + ex.Message);
                 if (!_wmiQueryFailedMessageShown)
                 {
                     Messenger.MessageBox("Could not query Windows Services (WMI).", "Feature Unavailable", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -122,7 +122,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex) when (ex is ManagementException or System.Runtime.InteropServices.COMException)
             {
-                Debug.WriteLine($"WMI Query for Process Details failed: {ex.Message}");
+                AppLog.Report($"WMI Query for Process Details failed: {ex.Message}");
             }
 
             var details = new ProcessExtendedDetails(commandLine, parentPid, parentName, owner);
@@ -153,7 +153,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex) when (ex is ManagementException or System.Runtime.InteropServices.COMException)
             {
-                Debug.WriteLine($"WMI Query for PID failed: {ex.Message}");
+                AppLog.Report($"WMI Query for PID failed: {ex.Message}");
                 return string.Empty;
             }
         }
@@ -191,7 +191,7 @@ namespace MinimalFirewall
                 }
                 catch (IOException ex)
                 {
-                    Debug.WriteLine($"Error scanning folder {currentDir}: {ex.Message}");
+                    AppLog.Report($"Error scanning folder {currentDir}: {ex.Message}");
                 }
             }
             return files;
@@ -218,7 +218,7 @@ namespace MinimalFirewall
                 UnauthorizedAccessException or
                 CryptographicException)
             {
-                Debug.WriteLine(
+                AppLog.Report(
                     $"Failed to hash '{filePath}': {ex.Message}");
                 return string.Empty;
             }

@@ -43,7 +43,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"Failed to load snapshot: {ex.Message}");
+                    AppLog.Report($"Failed to load snapshot: {ex.Message}");
                 }
                 return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             }
@@ -67,7 +67,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"Failed to save snapshot: {ex.Message}");
+                    AppLog.Report($"Failed to save snapshot: {ex.Message}");
                 }
             }
         }
@@ -85,7 +85,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"Failed to delete snapshot: {ex.Message}");
+                    AppLog.Report($"Failed to delete snapshot: {ex.Message}");
                 }
             }
         }

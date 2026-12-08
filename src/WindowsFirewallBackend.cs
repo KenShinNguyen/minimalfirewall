@@ -53,7 +53,7 @@ public sealed class WindowsFirewallBackend : IFirewallBackend
         try { firewallPolicy = GetLocalPolicy(); }
         catch (Exception ex)
         {
-            Debug.WriteLine($"[ERROR] TryGetDefaultOutboundAction: {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
+            AppLog.Report($"[ERROR] TryGetDefaultOutboundAction: {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
             return null;
         }
 
@@ -69,12 +69,12 @@ public sealed class WindowsFirewallBackend : IFirewallBackend
             if ((currentProfileTypes & NET_FW_PROFILE_TYPE2_.NET_FW_PROFILE2_DOMAIN) != 0)
                 return firewallPolicy.DefaultOutboundAction[NET_FW_PROFILE_TYPE2_.NET_FW_PROFILE2_DOMAIN];
 
-            Debug.WriteLine("[WARN] TryGetDefaultOutboundAction: No specific profile type identified as active. Falling back to Public.");
+            AppLog.Report("[WARN] TryGetDefaultOutboundAction: No specific profile type identified as active. Falling back to Public.");
             return firewallPolicy.DefaultOutboundAction[NET_FW_PROFILE_TYPE2_.NET_FW_PROFILE2_PUBLIC];
         }
         catch (COMException ex)
         {
-            Debug.WriteLine($"[ERROR] TryGetDefaultOutboundAction: {DescribeComError(ex)}");
+            AppLog.Report($"[ERROR] TryGetDefaultOutboundAction: {DescribeComError(ex)}");
             return null;
         }
         finally { Marshal.ReleaseComObject(firewallPolicy); }
@@ -88,7 +88,7 @@ public sealed class WindowsFirewallBackend : IFirewallBackend
         try { firewallPolicy = GetLocalPolicy(); }
         catch (Exception ex)
         {
-            Debug.WriteLine($"[ERROR] SetDefaultOutboundAction: {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
+            AppLog.Report($"[ERROR] SetDefaultOutboundAction: {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
             return new SetDefaultOutboundActionResult { RequestedAction = requestedAction, PolicyUnavailable = true };
         }
 
@@ -106,7 +106,7 @@ public sealed class WindowsFirewallBackend : IFirewallBackend
                 try { previous = firewallPolicy.DefaultOutboundAction[profile]; }
                 catch (COMException ex)
                 {
-                    Debug.WriteLine($"[ERROR] SetDefaultOutboundAction ({profile}): {DescribeComError(ex)}");
+                    AppLog.Report($"[ERROR] SetDefaultOutboundAction ({profile}): {DescribeComError(ex)}");
                     results.Add(new ProfileActionResult { Profile = (int)profile, Succeeded = false, Error = DescribeComError(ex) });
                     continue;
                 }
@@ -120,7 +120,7 @@ public sealed class WindowsFirewallBackend : IFirewallBackend
                 try { firewallPolicy.set_DefaultOutboundAction(profile, action); }
                 catch (COMException ex)
                 {
-                    Debug.WriteLine($"[ERROR] SetDefaultOutboundAction ({profile}): {DescribeComError(ex)} Details: {ex.Message}");
+                    AppLog.Report($"[ERROR] SetDefaultOutboundAction ({profile}): {DescribeComError(ex)} Details: {ex.Message}");
                     results.Add(new ProfileActionResult { Profile = (int)profile, Succeeded = false, PreviousAction = FirewallOutboundActionMapper.TryFromComAction(previous), Error = DescribeComError(ex) });
                     continue;
                 }
@@ -159,7 +159,7 @@ public sealed class WindowsFirewallBackend : IFirewallBackend
                     catch (COMException ex)
                     {
                         rollbackIncomplete = true;
-                        Debug.WriteLine($"[ERROR] SetDefaultOutboundAction rollback ({profile}): {DescribeComError(ex)} Details: {ex.Message}");
+                        AppLog.Report($"[ERROR] SetDefaultOutboundAction rollback ({profile}): {DescribeComError(ex)} Details: {ex.Message}");
                     }
                 }
             }
@@ -205,7 +205,7 @@ public sealed class WindowsFirewallBackend : IFirewallBackend
                 UnauthorizedAccessException or
                 System.IO.IOException)
             {
-                Debug.WriteLine($"[ERROR] Could not read the Group Policy outbound action for profile {result.Profile}: {ex.Message}");
+                AppLog.Report($"[ERROR] Could not read the Group Policy outbound action for profile {result.Profile}: {ex.Message}");
                 error = $"The Group Policy firewall settings could not be read ({ex.GetType().Name}), so the result cannot be verified.";
             }
 
@@ -214,7 +214,7 @@ public sealed class WindowsFirewallBackend : IFirewallBackend
                 continue;
             }
 
-            Debug.WriteLine($"[ERROR] SetDefaultOutboundAction ({result.ProfileName}): {error}");
+            AppLog.Report($"[ERROR] SetDefaultOutboundAction ({result.ProfileName}): {error}");
             results[i] = new ProfileActionResult
             {
                 Profile = result.Profile,

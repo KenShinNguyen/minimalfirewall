@@ -33,7 +33,7 @@ namespace MinimalFirewall
                 ?? result.Error
                 ?? "Unknown error.";
 
-            Debug.WriteLine($"[AdminTask ERROR] Firewall reset failed: {error}");
+            AppLog.Report($"[AdminTask ERROR] Firewall reset failed: {error}");
             showMessageBox(
                 $"Could not reset Windows Firewall.\n\nError: {error}",
                 "Error",
@@ -101,7 +101,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[AdminTask ERROR] AuditSetSystemPolicy failed for {subcategoryGuid}: {ex.Message}. Falling back to auditpol.exe.");
+                AppLog.Report($"[AdminTask ERROR] AuditSetSystemPolicy failed for {subcategoryGuid}: {ex.Message}. Falling back to auditpol.exe.");
             }
 
             // Fallback: auditpol.exe is what older versions used, and it manages its own
@@ -115,7 +115,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"[AdminTask ERROR] Could not re-read audit policy for {subcategoryGuid}: {ex.Message}");
+                    AppLog.Report($"[AdminTask ERROR] Could not re-read audit policy for {subcategoryGuid}: {ex.Message}");
                     return false;
                 }
             }
@@ -150,13 +150,13 @@ namespace MinimalFirewall
                 if (!process.WaitForExit(10000))
                 {
                     try { process.Kill(); } catch { /* already exited */ }
-                    Debug.WriteLine("[AdminTask ERROR] auditpol.exe timed out.");
+                    AppLog.Report("[AdminTask ERROR] auditpol.exe timed out.");
                     return false;
                 }
 
                 if (process.ExitCode != 0)
                 {
-                    Debug.WriteLine($"[AdminTask ERROR] auditpol.exe exited with {process.ExitCode}: {stdoutTask.Result} {stderrTask.Result}");
+                    AppLog.Report($"[AdminTask ERROR] auditpol.exe exited with {process.ExitCode}: {stdoutTask.Result} {stderrTask.Result}");
                     return false;
                 }
 
@@ -164,7 +164,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
             {
-                Debug.WriteLine($"[AdminTask ERROR] auditpol.exe could not be started: {ex.Message}");
+                AppLog.Report($"[AdminTask ERROR] auditpol.exe could not be started: {ex.Message}");
                 return false;
             }
         }
@@ -306,13 +306,13 @@ namespace MinimalFirewall
                 using var currentProcess = Process.GetCurrentProcess();
                 if (!OpenProcessToken(currentProcess.Handle, TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out token))
                 {
-                    Debug.WriteLine($"[AdminTask ERROR] OpenProcessToken failed: {Marshal.GetLastWin32Error()}");
+                    AppLog.Report($"[AdminTask ERROR] OpenProcessToken failed: {Marshal.GetLastWin32Error()}");
                     return;
                 }
 
                 if (!LookupPrivilegeValue(null, "SeSecurityPrivilege", out LUID luid))
                 {
-                    Debug.WriteLine($"[AdminTask ERROR] LookupPrivilegeValue failed: {Marshal.GetLastWin32Error()}");
+                    AppLog.Report($"[AdminTask ERROR] LookupPrivilegeValue failed: {Marshal.GetLastWin32Error()}");
                     return;
                 }
 
@@ -332,7 +332,7 @@ namespace MinimalFirewall
                 }
                 else
                 {
-                    Debug.WriteLine($"[AdminTask ERROR] Could not enable SeSecurityPrivilege, Win32 error {error}.");
+                    AppLog.Report($"[AdminTask ERROR] Could not enable SeSecurityPrivilege, Win32 error {error}.");
                 }
             }
             finally
@@ -357,7 +357,7 @@ namespace MinimalFirewall
             if (!AuditQuerySystemPolicy(ref subcategoryGuid, 1, out IntPtr pPolicy))
             {
                 int error = Marshal.GetLastWin32Error();
-                Debug.WriteLine($"[AdminTask ERROR] AuditQuerySystemPolicy failed for GUID {subcategoryGuid}, Win32 Error: {error}");
+                AppLog.Report($"[AdminTask ERROR] AuditQuerySystemPolicy failed for GUID {subcategoryGuid}, Win32 Error: {error}");
                 return false;
             }
 
@@ -377,7 +377,7 @@ namespace MinimalFirewall
 
         private static void Execute(string arguments, string fileName, out string? output)
         {
-            Debug.WriteLine($"[AdminTask] Preparing to execute: {fileName} {arguments}");
+            AppLog.Report($"[AdminTask] Preparing to execute: {fileName} {arguments}");
             output = null;
             var startInfo = new ProcessStartInfo()
             {
@@ -430,7 +430,7 @@ namespace MinimalFirewall
                     output = outputBuilder.ToString();
                     string errors = errorBuilder.ToString();
 
-                    Debug.WriteLine($"[AdminTask] Exit Code: {process.ExitCode}");
+                    AppLog.Report($"[AdminTask] Exit Code: {process.ExitCode}");
                     if (!string.IsNullOrWhiteSpace(errors))
                     {
                         Messenger.MessageBox($"An error occurred during an administrative task:\n\n{errors}", "Admin Task Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -438,7 +438,7 @@ namespace MinimalFirewall
                 }
                 else
                 {
-                    Debug.WriteLine("[AdminTask ERROR] Process timed out or streams did not close.");
+                    AppLog.Report("[AdminTask ERROR] Process timed out or streams did not close.");
                     try
                     {
                         if (!process.HasExited)
@@ -453,7 +453,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or ObjectDisposedException or InvalidOperationException)
             {
-                Debug.WriteLine($"[AdminTask FATAL ERROR] {ex}");
+                AppLog.Report($"[AdminTask FATAL ERROR] {ex}");
                 Messenger.MessageBox($"A critical error occurred while trying to run an administrative task:\n\n{ex.Message}", "Execution Exception", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
@@ -517,7 +517,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[Startup] Failed to remove old registry key: {ex.Message}");
+                AppLog.Report($"[Startup] Failed to remove old registry key: {ex.Message}");
             }
 
             if (isEnabled)
@@ -554,7 +554,7 @@ namespace MinimalFirewall
 
             if (!string.IsNullOrEmpty(error) || string.IsNullOrEmpty(output))
             {
-                Debug.WriteLine($"[Startup] Could not query task '{_taskName}'. It might not exist. Error: {error}");
+                AppLog.Report($"[Startup] Could not query task '{_taskName}'. It might not exist. Error: {error}");
                 return null;
             }
 
@@ -609,13 +609,13 @@ namespace MinimalFirewall
                 {
                     // SetStartup refuses an unprotected location, so a portable copy can never
                     // take the task over from an installed one.
-                    Debug.WriteLine($"[Startup] Mismatch detected. Stored: '{normalizedStoredPath}', Current: '{normalizedCurrentPath}'. Correcting task.");
+                    AppLog.Report($"[Startup] Mismatch detected. Stored: '{normalizedStoredPath}', Current: '{normalizedCurrentPath}'. Correcting task.");
                     SetStartup(true);
                 }
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[Startup] Error during startup path verification: {ex.Message}");
+                AppLog.Report($"[Startup] Error during startup path verification: {ex.Message}");
             }
         }
 
@@ -624,7 +624,7 @@ namespace MinimalFirewall
             ProcessHelper.RunHiddenCommand(fileName, arguments, out output, out error);
             if (!string.IsNullOrEmpty(error))
             {
-                Debug.WriteLine($"[Startup ERROR]: {error}");
+                AppLog.Report($"[Startup ERROR]: {error}");
             }
         }
     }
@@ -730,11 +730,11 @@ namespace MinimalFirewall
                 if (!File.Exists(safePath))
                 {
                     error = $"Executable not found or inaccessible: {Path.GetFileName(safePath)}";
-                    Debug.WriteLine($"[ProcessHelper WARN] {error}");
+                    AppLog.Report($"[ProcessHelper WARN] {error}");
                     return;
                 }
 
-                Debug.WriteLine($"[ProcessHelper] Executing: {safePath} {arguments}");
+                AppLog.Report($"[ProcessHelper] Executing: {safePath} {arguments}");
 
                 var startInfo = new ProcessStartInfo
                 {
@@ -766,7 +766,7 @@ namespace MinimalFirewall
                         completionTask,
                         Task.Delay(TimeSpan.FromSeconds(5))).GetAwaiter().GetResult() != completionTask)
                 {
-                    Debug.WriteLine("[ProcessHelper ERROR] Process timed out; terminating the process tree.");
+                    AppLog.Report("[ProcessHelper ERROR] Process timed out; terminating the process tree.");
                     try
                     {
                         if (!process.HasExited)
@@ -779,7 +779,7 @@ namespace MinimalFirewall
                         System.ComponentModel.Win32Exception or
                         System.NotSupportedException)
                     {
-                        Debug.WriteLine(
+                        AppLog.Report(
                             $"[ProcessHelper ERROR] Could not terminate timed-out process: {killException.Message}");
                     }
 
@@ -817,7 +817,7 @@ namespace MinimalFirewall
             {
                 output = string.Empty;
                 error = ex.Message;
-                Debug.WriteLine($"[ProcessHelper FATAL ERROR] {ex.Message}");
+                AppLog.Report($"[ProcessHelper FATAL ERROR] {ex.Message}");
             }
         }
     }

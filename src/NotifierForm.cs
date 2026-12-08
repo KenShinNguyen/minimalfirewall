@@ -48,7 +48,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] Failed to load the alert icon: {ex.Message}");
+                AppLog.Report($"[WARN] Failed to load the alert icon: {ex.Message}");
                 return null;
             }
         }
@@ -187,7 +187,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] NotifierForm could not read version info: {ex.Message}");
+                AppLog.Report($"[WARN] NotifierForm could not read version info: {ex.Message}");
             }
 
             Add("Service", pending.ServiceName);
@@ -256,7 +256,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] NotifierForm.OnLoad failed to restore layout: {ex.Message}");
+                AppLog.Report($"[WARN] NotifierForm.OnLoad failed to restore layout: {ex.Message}");
             }
             FitToWorkingArea();
         }
@@ -359,7 +359,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] NotifierForm.OnShown failed to load publisher info: {ex.Message}");
+                AppLog.Report($"[WARN] NotifierForm.OnShown failed to load publisher info: {ex.Message}");
                 trustPublisherCheckBox.Visible = false;
             }
         }
@@ -389,7 +389,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] NotifierForm.OnFormClosing failed to save layout: {ex.Message}");
+                AppLog.Report($"[WARN] NotifierForm.OnFormClosing failed to save layout: {ex.Message}");
             }
 
             base.OnFormClosing(e);
@@ -512,7 +512,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] NotifierForm could not read company name: {ex.Message}");
+                AppLog.Report($"[WARN] NotifierForm could not read company name: {ex.Message}");
             }
             return prefix + Uri.EscapeDataString(query);
         }
@@ -536,7 +536,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine(
+                AppLog.Report(
                     $"[WARN] NotifierForm could not open the web search: {ex.Message}");
 
                 Messenger.MessageBox(
@@ -604,7 +604,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine(
+                AppLog.Report(
                     $"[WARN] NotifierForm.CopyDetailsButton_Click failed: {ex.Message}");
             }
         }

@@ -53,14 +53,14 @@ namespace MinimalFirewall
             if (!Enum.TryParse(pending.Direction, ignoreCase: true, out Directions eventDirection) ||
                 eventDirection is not (Directions.Incoming or Directions.Outgoing))
             {
-                Debug.WriteLine($"[CheckMfwRuleStatus] Invalid direction: {pending.Direction}");
+                AppLog.Report($"[CheckMfwRuleStatus] Invalid direction: {pending.Direction}");
                 return MfwRuleStatus.None;
             }
 
             if (!int.TryParse(pending.Protocol, out int eventProtocol) ||
                 eventProtocol is < 0 or > 255)
             {
-                Debug.WriteLine($"[CheckMfwRuleStatus] Invalid protocol: {pending.Protocol}");
+                AppLog.Report($"[CheckMfwRuleStatus] Invalid protocol: {pending.Protocol}");
                 return MfwRuleStatus.None;
             }
 
@@ -90,7 +90,7 @@ namespace MinimalFirewall
                     activeProfiles ??= getActiveProfiles();
                     if (!CoversProfiles(rule.Profiles, activeProfiles.Value))
                     {
-                        Debug.WriteLine(
+                        AppLog.Report(
                             $"[CheckMfwRuleStatus] Rule '{rule.Name}' profiles '{rule.Profiles}' " +
                             $"do not cover active profiles {activeProfiles.Value}.");
                         continue;
@@ -344,7 +344,7 @@ namespace MinimalFirewall
             }
             catch (NetworkInformationException ex)
             {
-                Debug.WriteLine($"[CheckMfwRuleStatus] Could not enumerate local subnets: {ex.Message}");
+                AppLog.Report($"[CheckMfwRuleStatus] Could not enumerate local subnets: {ex.Message}");
             }
 
             return false;

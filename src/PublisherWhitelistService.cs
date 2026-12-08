@@ -116,7 +116,7 @@ namespace MinimalFirewall
                     or JsonException
                     or CryptographicException)
                 {
-                    Debug.WriteLine($"[ERROR] Failed to load publisher whitelist: {ex.Message}");
+                    AppLog.Report($"[ERROR] Failed to load publisher whitelist: {ex.Message}");
                     _trustedPublishers.Clear();
                     _legacyPublisherNames.Clear();
                 }
@@ -178,7 +178,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
                 {
-                    Debug.WriteLine($"[ERROR] Failed to save publisher whitelist: {ex.Message}");
+                    AppLog.Report($"[ERROR] Failed to save publisher whitelist: {ex.Message}");
                 }
             }
         }

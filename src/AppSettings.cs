@@ -210,7 +210,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    Debug.WriteLine($"[ERROR] Failed to save settings due to a file error: {ex.Message}");
+                    AppLog.Report($"[ERROR] Failed to save settings due to a file error: {ex.Message}");
                 }
             }
         }
@@ -242,7 +242,7 @@ namespace MinimalFirewall
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
                 {
-                    Debug.WriteLine($"[ERROR] Failed to load settings: {ex.Message}");
+                    AppLog.Report($"[ERROR] Failed to load settings: {ex.Message}");
                 }
                 return new AppSettings();
             }

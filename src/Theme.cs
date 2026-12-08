@@ -207,7 +207,7 @@ namespace DarkModeForms
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] WindowsVersion failed to read registry version: {ex.Message}");
+                MinimalFirewall.AppLog.Report($"[WARN] WindowsVersion failed to read registry version: {ex.Message}");
             }
             return 10;
         }

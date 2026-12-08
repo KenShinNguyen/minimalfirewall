@@ -111,7 +111,7 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
         }
         catch (COMException ex)
         {
-            Debug.WriteLine($"[ERROR] GetRuleState ('{definition.Name}'): {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
+            AppLog.Report($"[ERROR] GetRuleState ('{definition.Name}'): {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
             return SystemFirewallRuleState.Unknown;
         }
     }
@@ -210,7 +210,7 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
             }
             catch (COMException ex)
             {
-                Debug.WriteLine($"[ERROR] GetRuleByName ('{ruleName}'): {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
+                AppLog.Report($"[ERROR] GetRuleByName ('{ruleName}'): {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
                 return null;
             }
         }

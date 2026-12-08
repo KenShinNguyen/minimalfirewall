@@ -132,7 +132,7 @@ public static class ApplicationWebLookup
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            Debug.WriteLine($"[WARN] Could not read company name for {appPath}: {ex.Message}");
+            AppLog.Report($"[WARN] Could not read company name for {appPath}: {ex.Message}");
             return null;
         }
     }

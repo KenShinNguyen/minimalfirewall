@@ -66,7 +66,7 @@ public sealed class WindowsFirewallRuleUpdateBackend : IFirewallRuleUpdateBacken
                     $"Windows Firewall rule update failed: {ex.Message}"
             };
 
-            Debug.WriteLine(
+            AppLog.Report(
                 $"[ERROR] UpdateRemoteAddresses ('{ruleName}'): {error} HRESULT: 0x{ex.HResult:X8}.");
 
             return FirewallRuleUpdateResult.Failure(errorCode, error, ex.HResult);
@@ -96,7 +96,7 @@ public sealed class WindowsFirewallRuleUpdateBackend : IFirewallRuleUpdateBacken
         catch (Exception ex)
         {
             // Cleanup must not replace the operation result with a second failure.
-            Debug.WriteLine($"[WARN] Could not release a firewall COM object: {ex.Message}");
+            AppLog.Report($"[WARN] Could not release a firewall COM object: {ex.Message}");
         }
     }
 }

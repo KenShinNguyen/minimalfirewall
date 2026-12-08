@@ -69,7 +69,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] DashboardControl.Initialize failed to restore layout: {ex.Message}");
+                AppLog.Report($"[WARN] DashboardControl.Initialize failed to restore layout: {ex.Message}");
             }
 
             splitContainer.SplitterMoved += SplitContainer_SplitterMoved;
@@ -632,7 +632,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[WARN] DashboardControl.SplitContainer_SplitterMoved failed to save layout: {ex.Message}");
+                AppLog.Report($"[WARN] DashboardControl.SplitContainer_SplitterMoved failed to save layout: {ex.Message}");
             }
         }
 

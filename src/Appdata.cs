@@ -105,7 +105,7 @@ namespace MinimalFirewall
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[ERROR] Could not create storage directory: {ex.Message}");
+                AppLog.Report($"[ERROR] Could not create storage directory: {ex.Message}");
             }
         }
 
