@@ -150,6 +150,79 @@ public sealed class SystemFirewallRuleBoundaryTests
         Assert.Contains(FirewallActionsService.SmbInternetBlockRuleName, backend.RemoveCalls);
     }
 
+    [Fact]
+    public void LockdownPrerequisites_ServiceRulesUseTheFullSvchostPath()
+    {
+        var backend = new FakeSystemFirewallRuleBackend();
+        var service = new TestableFirewallActionsService(backend);
+
+        service.CallPrepareLockdownPrerequisites(true);
+
+        var serviceRules = backend.EnsureCalls.Where(rule => !string.IsNullOrEmpty(rule.ServiceName)).ToList();
+        Assert.NotEmpty(serviceRules);
+        Assert.All(serviceRules, rule =>
+        {
+            Assert.Equal(FirewallActionsService.SvchostPath, rule.ApplicationName);
+            string expanded = Environment.ExpandEnvironmentVariables(rule.ApplicationName);
+            Assert.True(Path.IsPathFullyQualified(expanded), expanded);
+            Assert.True(File.Exists(expanded), expanded);
+        });
+    }
+
+    [Fact]
+    public void LockdownPrerequisites_KeepClockAndIpv6Configuration()
+    {
+        var backend = new FakeSystemFirewallRuleBackend();
+        var service = new TestableFirewallActionsService(backend);
+
+        service.CallPrepareLockdownPrerequisites(true);
+
+        var ntp = Assert.Single(backend.EnsureCalls, rule => rule.Name == FirewallActionsService.NtpRuleName);
+        Assert.Equal("W32Time", ntp.ServiceName);
+        Assert.Equal(SystemFirewallRuleProtocol.Udp, ntp.Protocol);
+        Assert.Equal("123", ntp.RemotePorts);
+
+        var dhcpv6 = Assert.Single(backend.EnsureCalls, rule => rule.Name == FirewallActionsService.Dhcpv6RuleName);
+        Assert.Equal("Dhcp", dhcpv6.ServiceName);
+        Assert.Equal("547", dhcpv6.RemotePorts);
+        Assert.Equal("546", dhcpv6.LocalPorts);
+    }
+
+    [Theory]
+    [InlineData(@"%SystemRoot%\System32\svchost.exe", @"%SystemRoot%\System32\svchost.exe", true)]
+    [InlineData(@"%SystemRoot%\system32\SVCHOST.EXE", @"%SystemRoot%\System32\svchost.exe", true)]
+    [InlineData("System", "System", true)]
+    [InlineData(null, "", true)]
+    [InlineData("svchost.exe", @"%SystemRoot%\System32\svchost.exe", false)]
+    [InlineData(@"C:\Other\svchost.exe", @"%SystemRoot%\System32\svchost.exe", false)]
+    [InlineData(null, @"%SystemRoot%\System32\svchost.exe", false)]
+    public void SameApplication_ExpandsVariablesAndRejectsBareNames(string? live, string defined, bool expected)
+    {
+        Assert.Equal(expected, SystemFirewallRuleMapper.SameApplication(live, defined));
+    }
+
+    [Fact]
+    public void SameApplication_MatchesTheExpandedSystemPath()
+    {
+        string expanded = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "svchost.exe");
+
+        Assert.True(SystemFirewallRuleMapper.SameApplication(expanded.ToUpperInvariant(), FirewallActionsService.SvchostPath));
+    }
+
+    [Fact]
+    public void HasSameShape_ReplacesRuleWrittenWithBareSvchostName()
+    {
+        var definition = new SystemFirewallRuleDefinition(
+            "Rule", "Description", FirewallActionsService.SvchostPath, "Dhcp",
+            SystemFirewallRuleDirection.Outbound, SystemFirewallRuleAction.Allow, SystemFirewallRuleProtocol.Udp,
+            "67", "68", Enabled: true);
+        const NetFwTypeLib.NET_FW_RULE_DIRECTION_ Out = NetFwTypeLib.NET_FW_RULE_DIRECTION_.NET_FW_RULE_DIR_OUT;
+        const NetFwTypeLib.NET_FW_ACTION_ Allow = NetFwTypeLib.NET_FW_ACTION_.NET_FW_ACTION_ALLOW;
+
+        Assert.False(SystemFirewallRuleMapper.HasSameShape(definition, Out, Allow, 17, "svchost.exe", "Dhcp"));
+        Assert.True(SystemFirewallRuleMapper.HasSameShape(definition, Out, Allow, 17, FirewallActionsService.SvchostPath, "Dhcp"));
+    }
+
     [Theory]
     [InlineData("8.8.8.8")]
     [InlineData("1.1.1.1")]

@@ -56,6 +56,16 @@ namespace MinimalFirewall
         private const string NcsiRuleName = "Minimal Firewall System - Network Status (NCSI)";
         internal const string KernelRuleName = "Minimal Firewall System - Kernel/Hyper-V";
         internal const string WslRelayRuleName = "Minimal Firewall System - WSL Relay (ICS)";
+        internal const string NtpRuleName = "Minimal Firewall System - Time Sync (W32Time)";
+        internal const string Dhcpv6RuleName = "Minimal Firewall System - DHCPv6 Client";
+
+        /// <summary>
+        /// Full path of the service host. Windows Firewall matches a rule's program by its full
+        /// path, as Windows' own rules spell it; a bare "svchost.exe" may match nothing and leave
+        /// DHCP, DNS and the network status probe blocked in Lockdown.
+        /// </summary>
+        internal const string SvchostPath = @"%SystemRoot%\System32\svchost.exe";
+
         internal const string SmbInternetBlockRuleName = "Minimal Firewall System - Block SMB to Internet";
 
         // Every public IPv4 range plus IPv6 global unicast (2000::/3). Private, CGNAT (100.64/10,
@@ -744,7 +754,7 @@ namespace MinimalFirewall
             return ManageSystemRule(
                 CryptoRuleName,
                 "Allows Windows to check for certificate revocation online. Essential for the 'auto-allow trusted' feature in Lockdown Mode.",
-                "svchost.exe",
+                SvchostPath,
                 "CryptSvc",
                 SystemFirewallRuleProtocol.Tcp,
                 "80,443", // Remote
@@ -757,7 +767,7 @@ namespace MinimalFirewall
             return ManageSystemRule(
                 DhcpRuleName,
                 "Allows the DHCP Client (Dhcp) service to get an IP address from your router. Essential for network connectivity in Lockdown Mode.",
-                "svchost.exe",
+                SvchostPath,
                 "Dhcp",
                 SystemFirewallRuleProtocol.Udp,
                 "67",  // Remote
@@ -768,12 +778,42 @@ namespace MinimalFirewall
         // Windows decides "Internet access" vs "No Internet" by an HTTP probe sent from the
         // Network Location Awareness service. Without this rule, Lockdown makes Windows report
         // no network after every restart, and apps that trust that status refuse to go online.
+        // DHCPv6 (UDP 546 -> 547) is served by the same Dhcp service on current Windows. IPv6-only
+        // or dual-stack networks need it for addresses and DNS servers.
+        private bool ManageDhcpv6ClientRule(bool enable)
+        {
+            return ManageSystemRule(
+                Dhcpv6RuleName,
+                "Allows the DHCP Client (Dhcp) service to get IPv6 settings (DHCPv6). Needed on IPv6 networks in Lockdown Mode.",
+                SvchostPath,
+                "Dhcp",
+                SystemFirewallRuleProtocol.Udp,
+                "547", // Remote
+                "546", // Local
+                enable);
+        }
+
+        // Windows Time keeps the clock right. A drifting clock breaks TLS certificate checks and
+        // sign-ins over time, so Lockdown must not cut it off.
+        private bool ManageTimeSyncRule(bool enable)
+        {
+            return ManageSystemRule(
+                NtpRuleName,
+                "Allows Windows Time (W32Time) to synchronize the clock (NTP, UDP 123). A wrong clock breaks HTTPS certificate checks.",
+                SvchostPath,
+                "W32Time",
+                SystemFirewallRuleProtocol.Udp,
+                "123", // Remote
+                "*",   // Local
+                enable);
+        }
+
         private bool ManageNetworkStatusRule(bool enable)
         {
             return ManageSystemRule(
                 NcsiRuleName,
                 "Allows Windows Network Location Awareness (NlaSvc) to check Internet connectivity. Without it Windows reports 'No Internet' in Lockdown Mode.",
-                "svchost.exe",
+                SvchostPath,
                 "NlaSvc",
                 SystemFirewallRuleProtocol.Tcp,
                 "80,443", // Remote
@@ -1073,7 +1113,9 @@ namespace MinimalFirewall
             bool wslSupport = _wslSupportEnabled;
             if (!ManageCryptoServiceRule(enableLockdown) ||
                 !ManageDhcpClientRule(enableLockdown) ||
+                !ManageDhcpv6ClientRule(enableLockdown) ||
                 !ManageNetworkStatusRule(enableLockdown) ||
+                !ManageTimeSyncRule(enableLockdown) ||
                 !ManageDnsClientRules(enableLockdown) ||
                 !ManageKernelRule(enableLockdown, wslSupport) ||
                 !ManageWslRelayRule(enableLockdown && wslSupport) ||
@@ -1144,7 +1186,7 @@ namespace MinimalFirewall
             if (!ManageSystemRule(
                 "Minimal Firewall System - DNS Client",
                 "Allows Windows to resolve domain names. Essential for network connectivity in Lockdown Mode.",
-                "svchost.exe",
+                SvchostPath,
                 "Dnscache",
                 SystemFirewallRuleProtocol.Udp,
                 "53", "*",
@@ -1157,7 +1199,7 @@ namespace MinimalFirewall
             return ManageSystemRule(
                 "Minimal Firewall System - DNS Client (TCP)",
                 "Allows the DNS Client (Dnscache) to use DNS-over-HTTPS, DNS-over-TLS, and TCP DNS fallback.",
-                "svchost.exe",
+                SvchostPath,
                 "Dnscache",
                 SystemFirewallRuleProtocol.Tcp,
                 "53,443,853", "*",
@@ -1207,7 +1249,7 @@ namespace MinimalFirewall
             return ManageSystemRule(
                 WslRelayRuleName,
                 "Allows Internet Connection Sharing for WSL2/Hyper-V.",
-                "svchost.exe",
+                SvchostPath,
                 "SharedAccess",
                 SystemFirewallRuleProtocol.Any,
                 "*", "*",

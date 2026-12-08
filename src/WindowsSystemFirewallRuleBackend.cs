@@ -261,9 +261,8 @@ internal static class SystemFirewallRuleMapper
         };
 
     /// <summary>
-    /// Whether a live rule has the definition's direction, action and protocol, and the same
-    /// "has an application / has a service" target. Paths are not compared because Windows may
-    /// store a normalized form of the application name.
+    /// Whether a live rule has the definition's direction, action and protocol, the same program
+    /// (see <see cref="SameApplication"/>) and the same "has a service" target.
     /// When <paramref name="remoteAddresses"/> is given, the remote address scope must match too,
     /// so a rule that was narrowed (or widened) by a later version is replaced instead of kept.
     /// </summary>
@@ -278,9 +277,34 @@ internal static class SystemFirewallRuleMapper
         => direction == ToComDirection(definition.Direction) &&
            action == ToComAction(definition.Action) &&
            protocol == ToComProtocol(definition.Protocol) &&
-           string.IsNullOrWhiteSpace(applicationName) == string.IsNullOrWhiteSpace(definition.ApplicationName) &&
+           SameApplication(applicationName, definition.ApplicationName) &&
            string.IsNullOrWhiteSpace(serviceName) == string.IsNullOrWhiteSpace(definition.ServiceName) &&
            (remoteAddresses is null || SameAddressScope(remoteAddresses, definition.RemoteAddresses));
+
+    /// <summary>
+    /// Compares a live rule's program with the definition's. Environment variables are expanded
+    /// and case is ignored, because Windows may hand back "C:\WINDOWS\system32\svchost.exe" for
+    /// "%SystemRoot%\System32\svchost.exe". A bare file name never matches a full path, so rules
+    /// written by older versions with "svchost.exe" alone are replaced.
+    /// </summary>
+    public static bool SameApplication(string? live, string? defined)
+    {
+        bool liveEmpty = string.IsNullOrWhiteSpace(live);
+        bool definedEmpty = string.IsNullOrWhiteSpace(defined);
+        if (liveEmpty || definedEmpty)
+        {
+            return liveEmpty == definedEmpty;
+        }
+
+        string liveExpanded = Environment.ExpandEnvironmentVariables(live!.Trim());
+        string definedExpanded = Environment.ExpandEnvironmentVariables(defined!.Trim());
+        if (Path.IsPathFullyQualified(liveExpanded) != Path.IsPathFullyQualified(definedExpanded))
+        {
+            return false;
+        }
+
+        return string.Equals(liveExpanded, definedExpanded, StringComparison.OrdinalIgnoreCase);
+    }
 
     public static bool IsAnyAddress(string? addresses)
         => string.IsNullOrWhiteSpace(addresses) || addresses.Trim() == "*";
