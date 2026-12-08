@@ -533,6 +533,9 @@ namespace MinimalFirewall
             return true;
         }
 
+        internal static readonly TimeSpan SvchostServiceCacheLifetime = TimeSpan.FromMinutes(1);
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Services, DateTime ResolvedUtc)> _svchostServiceCache = new();
+
         private string ResolveServiceName(string appPath, string currentService, string pid)
         {
             if (!string.IsNullOrEmpty(currentService))
@@ -544,7 +547,16 @@ namespace MinimalFirewall
                 !string.IsNullOrEmpty(pid) &&
                 pid != "0")
             {
+                // A shared svchost can produce dozens of blocked packets a second. Looking its
+                // services up (and logging them) once per PID and minute is enough.
+                DateTime now = DateTime.UtcNow;
+                if (_svchostServiceCache.TryGetValue(pid, out var cached) && now - cached.ResolvedUtc < SvchostServiceCacheLifetime)
+                {
+                    return cached.Services;
+                }
+
                 string resolved = SystemDiscoveryService.GetServicesByPID(pid);
+                _svchostServiceCache[pid] = (resolved, now);
                 _logAction($"[EventListener] svchost.exe detected. PID: {pid}, Resolved: '{resolved}'");
                 return resolved;
             }

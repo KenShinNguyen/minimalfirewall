@@ -61,6 +61,7 @@ namespace MinimalFirewall
         private const string CryptoRuleName = "Minimal Firewall System - Certificate Checks";
         private const string DhcpRuleName = "Minimal Firewall System - DHCP Client";
         private const string NcsiRuleName = "Minimal Firewall System - Network Status (NCSI)";
+        internal const string SystemRulePrefix = "Minimal Firewall System - ";
         internal const string KernelRuleName = "Minimal Firewall System - Kernel/Hyper-V";
         internal const string WslRelayRuleName = "Minimal Firewall System - WSL Relay (ICS)";
         internal const string NtpRuleName = "Minimal Firewall System - Time Sync (W32Time)";
@@ -2038,7 +2039,11 @@ namespace MinimalFirewall
 
                     string appPath = ApplicationName;
 
-                    if (!string.IsNullOrEmpty(appPath) && appPath != "*" && !appPath.StartsWith('@'))
+                    // The kernel ("System") is not a file, and Minimal Firewall's own system rules are
+                    // managed by Lockdown: neither can be orphaned.
+                    if (!string.IsNullOrEmpty(appPath) && appPath != "*" && !appPath.StartsWith('@') &&
+                        !PathResolver.IsKernelProgram(appPath) &&
+                        !Name.StartsWith(SystemRulePrefix, StringComparison.OrdinalIgnoreCase))
                     {
                         string expandedPath = Environment.ExpandEnvironmentVariables(appPath);
                         if (!File.Exists(expandedPath) && !expandedPath.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase) && !expandedPath.Contains("SystemApps", StringComparison.OrdinalIgnoreCase))
