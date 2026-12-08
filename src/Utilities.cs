@@ -265,11 +265,24 @@ namespace MinimalFirewall
                 .Replace("%Windows%", "%SystemRoot%", StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>Windows Firewall's program name for the kernel. It is not a file path.</summary>
+        public const string SystemProgramName = "System";
+
+        public static bool IsSystemProgram(string? path) =>
+            string.Equals(path?.Trim(), SystemProgramName, StringComparison.OrdinalIgnoreCase);
+
         public static string NormalizePath(string path)
         {
             if (string.IsNullOrEmpty(path))
             {
                 return string.Empty;
+            }
+
+            // "System" names the kernel; resolving it as a relative path would turn it
+            // into "<install folder>\System", a file that does not exist.
+            if (IsSystemProgram(path))
+            {
+                return SystemProgramName;
             }
 
             string expandedPath;
@@ -281,6 +294,12 @@ namespace MinimalFirewall
             {
                 AppLog.Report($"[WARN] NormalizePath failed to expand environment variables: {ex.Message}");
                 return path;
+            }
+
+            // Older exports stored "System" as "<install folder>\System"; map it back.
+            if (IsLegacyMisresolvedSystemPath(expandedPath))
+            {
+                return SystemProgramName;
             }
 
             if (File.Exists(expandedPath))
@@ -318,6 +337,26 @@ namespace MinimalFirewall
             {
                 AppLog.Report($"[WARN] NormalizePath failed to get full path: {ex.Message}");
                 return path;
+            }
+        }
+
+        private static bool IsLegacyMisresolvedSystemPath(string expandedPath)
+        {
+            try
+            {
+                if (!Path.IsPathRooted(expandedPath) ||
+                    !string.Equals(Path.GetFileName(expandedPath), SystemProgramName, StringComparison.OrdinalIgnoreCase) ||
+                    File.Exists(expandedPath))
+                {
+                    return false;
+                }
+
+                string misresolved = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, SystemProgramName));
+                return string.Equals(Path.GetFullPath(expandedPath), misresolved, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return false;
             }
         }
 
