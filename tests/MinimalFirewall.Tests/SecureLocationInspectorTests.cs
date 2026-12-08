@@ -238,3 +238,53 @@ public sealed class SecureLocationInspectorTests
         private static string Key(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
     }
 }
+
+public sealed class SecureLocationRealAclTests
+{
+    [Fact]
+    public void RealAcl_System32Executable_IsProtected()
+    {
+        string cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+
+        var result = SecureLocationInspector.CheckExecutable(cmd);
+
+        Assert.True(result.IsSecure, result.Problem);
+    }
+
+    [Fact]
+    public void RealAcl_UserTempFolder_IsNotProtected()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "mfw-acl-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var result = SecureLocationInspector.CheckDataDirectory(folder, ["settings.json"]);
+
+            Assert.False(result.IsSecure);
+        }
+        finally
+        {
+            Directory.Delete(folder);
+        }
+    }
+
+    [Fact]
+    public void RealAcl_AdminOnlyFolderCreatedUnderTemp_IsProtectedItselfButNotItsParents()
+    {
+        // The new folder's own ACL is admin-only; the user-owned Temp above it still makes the
+        // whole location unprotected, which is why the installer uses ProgramData.
+        string folder = Path.Combine(Path.GetTempPath(), "mfw-acl-" + Guid.NewGuid().ToString("N"));
+        Assert.True(SecureDirectory.TryCreateAdminOnly(folder));
+        try
+        {
+            var info = WindowsPathSecurityReader.Instance.Read(folder);
+            Assert.NotNull(info);
+            Assert.All(info!.Entries, entry => Assert.True(SecureLocationInspector.IsTrustedPrincipal(entry.Identity), entry.Identity.Value));
+            Assert.False(SecureLocationInspector.CheckDataDirectory(folder, []).IsSecure);
+        }
+        finally
+        {
+            Directory.Delete(folder);
+        }
+    }
+}
