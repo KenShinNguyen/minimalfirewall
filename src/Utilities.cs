@@ -238,7 +238,16 @@ namespace MinimalFirewall
 
             try
             {
-                return Environment.ExpandEnvironmentVariables(TranslateLegacyTokens(environmentPath));
+                string expanded = Environment.ExpandEnvironmentVariables(TranslateLegacyTokens(environmentPath));
+
+                // Exports from 2.8.7 and earlier turned the kernel ("System") into
+                // "<exe folder>\System". No such file exists; restore the kernel name.
+                if (IsKernelProgram(Path.GetFileName(expanded)) && !File.Exists(expanded) && !Directory.Exists(expanded))
+                {
+                    return "System";
+                }
+
+                return expanded;
             }
             catch (Exception ex)
             {
@@ -265,11 +274,23 @@ namespace MinimalFirewall
                 .Replace("%Windows%", "%SystemRoot%", StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// Windows Firewall's name for the kernel (PID 4). It is not a file path and must never be
+        /// resolved against a folder: "System" next to the exe is a different, non-existent program.
+        /// </summary>
+        public static bool IsKernelProgram(string? path) =>
+            string.Equals(path?.Trim(), "System", StringComparison.OrdinalIgnoreCase);
+
         public static string NormalizePath(string path)
         {
             if (string.IsNullOrEmpty(path))
             {
                 return string.Empty;
+            }
+
+            if (IsKernelProgram(path))
+            {
+                return "System";
             }
 
             string expandedPath;
