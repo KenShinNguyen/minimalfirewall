@@ -36,6 +36,29 @@ namespace MinimalFirewall
             AutoSize = true,
             UseVisualStyleBackColor = true,
         };
+        private bool _revertingStartupSwitch;
+
+        private readonly DarkModeForms.ThemedLabel locationWarningLabel = new()
+        {
+            Name = "locationWarningLabel",
+            AutoSize = true,
+            UseMnemonic = false,
+            Visible = false,
+        };
+
+        private readonly Button installButton = new()
+        {
+            Name = "installButton",
+            Text = "Install to Program Files...",
+            BackColor = Color.FromArgb(55, 55, 55),
+            FlatStyle = FlatStyle.Flat,
+            ForeColor = Color.White,
+            UseVisualStyleBackColor = false,
+            Visible = false,
+        };
+
+        /// <summary>Raised with the installed executable's path when the user wants to switch to it.</summary>
+        public event Action<string>? RestartFromInstalledCopyRequested;
 
 
         public event Action? ThemeChanged;
@@ -139,7 +162,13 @@ namespace MinimalFirewall
                 Row(label1, dnsRefreshNumericUpDown, themedLabel1),
                 Row(searchEngineLabel, searchEngineComboBox));
 
+            locationWarningLabel.MaximumSize = new Size(S(520), 0);
+            installButton.FlatAppearance.BorderSize = 0;
+            installButton.Click += InstallButton_Click;
+
             var protection = Card("Protection",
+                Row(locationWarningLabel),
+                Row(installButton),
                 Row(autoAllowWhitelistedPublishersCheck),
                 Row(managePublishersButton),
                 Row(autoAllowSystemSignedAppsCheck),
@@ -309,6 +338,93 @@ namespace MinimalFirewall
             {
                 coffeePictureBox.Image = _appImageList.Images["coffee.png"];
             }
+
+            UpdateLocationWarning();
+        }
+
+        /// <summary>
+        /// Shows a warning and the install button when a standard user could change the
+        /// executable or the configuration this elevated process trusts.
+        /// </summary>
+        private void UpdateLocationWarning()
+        {
+            var exeLocation = _startupService.CheckExecutableLocation();
+            var configLocation = SecureLocationInspector.CheckDataDirectory(
+                ConfigPathManager.GetActiveRootDirectory(),
+                ConfigPathManager.TrustFileNames);
+
+            string? problem = !exeLocation.IsSecure ? exeLocation.Problem
+                : !configLocation.IsSecure ? configLocation.Problem
+                : null;
+
+            bool warn = problem != null;
+            locationWarningLabel.Text = warn
+                ? "\u26A0 Other programs can change Minimal Firewall's files without a UAC prompt:\n" +
+                  problem + "\n" +
+                  "They could replace the program or add their own trust rules. Install to Program Files to protect them. " +
+                  "\"Start with Windows\" stays off until then."
+                : string.Empty;
+            locationWarningLabel.Visible = warn;
+            installButton.Visible = warn;
+            locationWarningLabel.Parent?.Visible = warn;
+            installButton.Parent?.Visible = warn;
+        }
+
+        private void InstallButton_Click(object? sender, EventArgs e) => RunSecureInstall(requestStartWithWindows: false);
+
+        private void RunSecureInstall(bool requestStartWithWindows)
+        {
+            string? currentExe = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(currentExe))
+            {
+                return;
+            }
+
+            var confirm = Messenger.MessageBox(
+                "Minimal Firewall will be copied to\n" + SecureInstallService.InstallDirectory + "\n\n" +
+                "and its settings and rules to\n" + ConfigPathManager.GetProtectedDataDirectory() + "\n\n" +
+                "Only administrators can change these folders, so other programs cannot replace the program " +
+                "or add their own trust rules. Your firewall rules in Windows are not changed.\n\nContinue?",
+                "Install to Program Files",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes)
+            {
+                return;
+            }
+
+            // Write pending changes first so the copy carries them.
+            SaveSettingsFromUI();
+
+            bool startWithWindows = requestStartWithWindows || startOnStartupSwitch.Checked;
+            if (startWithWindows)
+            {
+                _appSettings.StartOnSystemStartup = true;
+                _appSettings.Save();
+            }
+
+            var result = SecureInstallService.Install(
+                currentExe,
+                ConfigPathManager.GetActiveRootDirectory(),
+                startWithWindows);
+            _activityLogger.LogChange("Install to Program Files", result.Succeeded ? $"Installed to {result.InstalledExePath}" : result.Message);
+
+            if (!result.Succeeded || result.InstalledExePath == null)
+            {
+                Messenger.MessageBox(result.Message, "Install to Program Files", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            var restart = Messenger.MessageBox(
+                result.Message + "\n\nSwitch to the installed copy now? This copy will close; Lockdown and your rules stay as they are. " +
+                "You can delete the old executable afterwards.",
+                "Install to Program Files",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information);
+            if (restart == DialogResult.Yes)
+            {
+                RestartFromInstalledCopyRequested?.Invoke(result.InstalledExePath);
+            }
         }
 
         public void ApplyThemeFixes()
@@ -325,7 +441,7 @@ namespace MinimalFirewall
                 openFirewallButton, openAppDataButton, checkForUpdatesButton,
                 cleanUpOrphanedRulesButton, exportRulesButton, importMergeButton,
                 importReplaceButton, exportDiagnosticButton, viewTrustedCertsButton,
-                excludedFoldersButton
+                excludedFoldersButton, installButton
             };
 
             foreach (var btn in buttonsToStyle)
@@ -468,10 +584,47 @@ namespace MinimalFirewall
 
         private void StartOnStartupSwitch_CheckedChanged(object? sender, EventArgs e)
         {
-            if (_appSettings != null && _startupService != null)
+            if (_revertingStartupSwitch || _appSettings == null || _startupService == null)
             {
-                _appSettings.StartOnSystemStartup = startOnStartupSwitch.Checked;
-                _startupService.SetStartup(_appSettings.StartOnSystemStartup);
+                return;
+            }
+
+            bool enable = startOnStartupSwitch.Checked;
+            if (enable && !_startupService.SetStartup(true))
+            {
+                // The logon task would run an executable other programs can replace, elevated and
+                // without a UAC prompt. Keep it off until the program is installed somewhere safe.
+                _revertingStartupSwitch = true;
+                try
+                {
+                    startOnStartupSwitch.Checked = false;
+                }
+                finally
+                {
+                    _revertingStartupSwitch = false;
+                }
+
+                _appSettings.StartOnSystemStartup = false;
+                var location = _startupService.CheckExecutableLocation();
+                var answer = Messenger.MessageBox(
+                    "\"Start with Windows\" runs Minimal Firewall with administrator rights at every sign-in, without a UAC prompt.\n\n" +
+                    "It stays off because other programs can change the executable:\n" + location.Problem + "\n\n" +
+                    "Install Minimal Firewall to Program Files now? \"Start with Windows\" is then turned on for the installed copy.",
+                    "Start with Windows",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (answer == DialogResult.Yes)
+                {
+                    RunSecureInstall(requestStartWithWindows: true);
+                }
+
+                return;
+            }
+
+            _appSettings.StartOnSystemStartup = enable;
+            if (!enable)
+            {
+                _startupService.SetStartup(false);
             }
         }
 
@@ -600,13 +753,15 @@ namespace MinimalFirewall
 
         private void OpenAppDataButton_Click(object? sender, EventArgs e)
         {
-            string standardAppDataPath = ConfigPathManager.GetStandardAppDataDirectory();
-            if (!Directory.Exists(standardAppDataPath))
+            // The folder this copy actually uses: next to the exe (portable), %LocalAppData% or
+            // the protected ProgramData folder.
+            string configPath = ConfigPathManager.GetActiveRootDirectory();
+            if (!Directory.Exists(configPath))
             {
-                Directory.CreateDirectory(standardAppDataPath);
+                Directory.CreateDirectory(configPath);
             }
 
-            OpenLink(standardAppDataPath, "%AppData% folder");
+            OpenLink(configPath, "settings folder");
         }
 
         private void CheckForUpdatesButton_Click(object? sender, EventArgs e)

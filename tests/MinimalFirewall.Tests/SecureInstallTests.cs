@@ -1,0 +1,184 @@
+using Xunit;
+
+namespace MinimalFirewall.Tests;
+
+public sealed class SecureInstallTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "mfw-install-" + Guid.NewGuid().ToString("N"));
+    private readonly string _portableDir;
+    private readonly string _installDir;
+    private readonly string _dataDir;
+    private readonly string _exe;
+
+    public SecureInstallTests()
+    {
+        _portableDir = Path.Combine(_root, "Downloads");
+        _installDir = Path.Combine(_root, "Program Files", "MinimalFirewall");
+        _dataDir = Path.Combine(_root, "ProgramData", "MinimalFirewall");
+        Directory.CreateDirectory(_portableDir);
+        Directory.CreateDirectory(Path.Combine(_root, "ProgramData"));
+        _exe = Path.Combine(_portableDir, "Minimal.Firewall.exe");
+        File.WriteAllText(_exe, "exe-bytes");
+        File.WriteAllText(Path.Combine(_portableDir, "settings.json"), "{\"StartOnSystemStartup\":true}");
+        File.WriteAllText(Path.Combine(_portableDir, "wildcard_rules.json"), "[]");
+        File.WriteAllText(Path.Combine(_portableDir, "debug_log.txt"), "log");
+        File.WriteAllText(Path.Combine(_portableDir, "unrelated.json"), "{}");
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    [Fact]
+    public void Install_CopiesExecutableAndStateFilesAndMovesStartup()
+    {
+        string? startupTarget = null;
+
+        var result = Run(startWithWindows: true, enableStartup: path => { startupTarget = path; return true; });
+
+        Assert.True(result.Succeeded, result.Message);
+        string installedExe = Path.Combine(_installDir, "Minimal.Firewall.exe");
+        Assert.Equal(installedExe, result.InstalledExePath);
+        Assert.Equal("exe-bytes", File.ReadAllText(installedExe));
+        Assert.False(File.Exists(installedExe + ".new"));
+        Assert.Equal("{\"StartOnSystemStartup\":true}", File.ReadAllText(Path.Combine(_dataDir, "settings.json")));
+        Assert.True(File.Exists(Path.Combine(_dataDir, "wildcard_rules.json")));
+        // Only known state files move; logs and unrelated files in the old folder stay behind.
+        Assert.False(File.Exists(Path.Combine(_dataDir, "debug_log.txt")));
+        Assert.False(File.Exists(Path.Combine(_dataDir, "unrelated.json")));
+        Assert.Equal(installedExe, startupTarget);
+    }
+
+    [Fact]
+    public void Install_WithoutStartWithWindows_DoesNotTouchStartup()
+    {
+        bool called = false;
+
+        var result = Run(startWithWindows: false, enableStartup: _ => { called = true; return true; });
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.False(called);
+    }
+
+    [Fact]
+    public void Install_KeepsExistingProtectedSettings()
+    {
+        Directory.CreateDirectory(_dataDir);
+        File.WriteAllText(Path.Combine(_dataDir, "settings.json"), "{\"protected\":true}");
+
+        var result = Run();
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal("{\"protected\":true}", File.ReadAllText(Path.Combine(_dataDir, "settings.json")));
+        Assert.False(File.Exists(Path.Combine(_dataDir, "wildcard_rules.json")));
+    }
+
+    [Fact]
+    public void Install_UnprotectedDataFolder_FailsWithoutCopyingTrust()
+    {
+        Directory.CreateDirectory(_dataDir);
+
+        var result = Run(checkData: _ => LocationSecurityResult.Insecure("Users can add or replace files in it."));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("Delete that folder", result.Message);
+        Assert.False(File.Exists(Path.Combine(_dataDir, "wildcard_rules.json")));
+    }
+
+    [Fact]
+    public void Install_UnprotectedInstallFolder_Fails()
+    {
+        var result = Run(checkExe: _ => LocationSecurityResult.Insecure("Users can modify it."));
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.InstalledExePath);
+        Assert.False(Directory.Exists(_dataDir));
+    }
+
+    [Fact]
+    public void Install_WithoutSettingsToCopy_StillMarksTheProtectedFolder()
+    {
+        foreach (var file in Directory.GetFiles(_portableDir, "*.json"))
+        {
+            File.Delete(file);
+        }
+
+        var result = Run();
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.True(File.Exists(Path.Combine(_dataDir, "settings.json")));
+    }
+
+    [Fact]
+    public void ChooseActiveRoot_PrefersPortableThenProtectedThenAppData()
+    {
+        const string exeDir = @"C:\Tools";
+        const string protectedDir = @"C:\ProgramData\MinimalFirewall";
+        const string appData = @"C:\Users\me\AppData\Local\MinimalFirewall";
+
+        string Choose(bool portable, bool protectedExists, bool isProtected, bool appDataExists) =>
+            ConfigPathManager.ChooseActiveRoot(
+                exeDir, protectedDir, appData,
+                path => path == Path.Combine(exeDir, "settings.json") ? portable
+                      : path == Path.Combine(protectedDir, "settings.json") ? protectedExists
+                      : path == Path.Combine(appData, "settings.json") && appDataExists,
+                _ => isProtected);
+
+        Assert.Equal(exeDir, Choose(portable: true, protectedExists: true, isProtected: true, appDataExists: true));
+        Assert.Equal(protectedDir, Choose(portable: false, protectedExists: true, isProtected: true, appDataExists: true));
+        // A ProgramData folder others can change is never used.
+        Assert.Equal(appData, Choose(portable: false, protectedExists: true, isProtected: false, appDataExists: true));
+        Assert.Equal(exeDir, Choose(portable: false, protectedExists: true, isProtected: false, appDataExists: false));
+        Assert.Equal(exeDir, Choose(portable: false, protectedExists: false, isProtected: true, appDataExists: false));
+    }
+
+    [Fact]
+    public void StartupService_RefusesTaskForUnprotectedExecutable()
+    {
+        var service = new StartupService(_exe, _ => LocationSecurityResult.Insecure("Users can modify it."));
+
+        Assert.False(service.CheckExecutableLocation().IsSecure);
+        Assert.False(service.SetStartup(true));
+    }
+
+    [Fact]
+    public void StartupService_ParsesTaskExecutablePath()
+    {
+        const string output = "\"PC\",\"\\MinimalFirewall Startup\",\"N/A\",\"Ready\",\"Interactive only\",\"N/A\",\"1\",\"me\",\"\"C:\\Program Files\\MinimalFirewall\\Minimal.Firewall.exe\" -tray\"";
+
+        Assert.Equal(@"C:\Program Files\MinimalFirewall\Minimal.Firewall.exe", StartupService.ParseTaskExecutablePath(output));
+        Assert.Null(StartupService.ParseTaskExecutablePath("\"PC\",\"no exe here\""));
+    }
+
+    private SecureInstallResult Run(
+        bool startWithWindows = false,
+        Func<string, LocationSecurityResult>? checkExe = null,
+        Func<string, LocationSecurityResult>? checkData = null,
+        Func<string, bool>? enableStartup = null)
+        => SecureInstallService.Install(
+            _exe,
+            _portableDir,
+            _installDir,
+            _dataDir,
+            startWithWindows,
+            checkExe ?? (_ => LocationSecurityResult.Secure),
+            checkData ?? (_ => LocationSecurityResult.Secure),
+            path =>
+            {
+                if (Directory.Exists(path))
+                {
+                    return false;
+                }
+
+                Directory.CreateDirectory(path);
+                return true;
+            },
+            enableStartup ?? (_ => true));
+}
