@@ -122,6 +122,7 @@ namespace MinimalFirewall
             settingsControl1.DataRefreshRequested += async () => await ForceDataRefreshAsync(true);
             settingsControl1.AutoRefreshTimerChanged += SetupAutoRefreshTimer;
             settingsControl1.TrafficMonitorSettingChanged += OnTrafficMonitorSettingChanged;
+            settingsControl1.RestartFromInstalledCopyRequested += RestartFromInstalledCopy;
             rulesControl1.DataRefreshRequested += async () => await ForceDataRefreshAsync(false, false);
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
             SetupTrayIcon();
@@ -264,7 +265,7 @@ namespace MinimalFirewall
             _actionsService.CleanupTemporaryRulesOnStartup();
             if (_appSettings.StartOnSystemStartup)
             {
-                _startupService.VerifyAndCorrectStartupTaskPath();
+                EnforceProtectedStartupLocation();
             }
             if (MainViewModel.IsLockedDown)
             {
@@ -1005,6 +1006,64 @@ namespace MinimalFirewall
 
         private void ExitApplication(object? sender, EventArgs e)
         {
+            Application.Exit();
+        }
+
+        /// <summary>
+        /// The logon task starts this executable elevated and without a UAC prompt. Older versions
+        /// created it wherever the exe was, including folders any program can write to. If this
+        /// copy is such a target, remove the task and say why.
+        /// </summary>
+        private void EnforceProtectedStartupLocation()
+        {
+            var location = _startupService.CheckExecutableLocation();
+            if (location.IsSecure)
+            {
+                _startupService.VerifyAndCorrectStartupTaskPath();
+                return;
+            }
+
+            // The settings tab is filled later in OnShown and will show the switch off.
+            _appSettings.StartOnSystemStartup = false;
+
+            // Another (installed) copy may own the task; leave it alone.
+            if (!_startupService.StartupTaskTargetsThisExecutable())
+            {
+                return;
+            }
+
+            _startupService.SetStartup(false);
+            _activityLogger.LogChange("Start with Windows", $"Disabled: the executable's location is not protected. {location.Problem}");
+            Messenger.MessageBox(
+                "\"Start with Windows\" was turned off.\n\n" +
+                "It ran Minimal Firewall with administrator rights at every sign-in, but other programs can change the executable:\n" +
+                location.Problem + "\n\n" +
+                "Use Settings \u2192 Protection \u2192 Install to Program Files, then turn \"Start with Windows\" on again.",
+                "Start with Windows",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+
+        private void RestartFromInstalledCopy(string installedExePath)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(installedExePath, Program.WaitForPreviousInstanceArgument)
+                {
+                    UseShellExecute = false,
+                    WorkingDirectory = Path.GetDirectoryName(installedExePath) ?? string.Empty,
+                });
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+            {
+                _activityLogger.LogException("RestartFromInstalledCopy", ex);
+                Messenger.MessageBox($"The installed copy could not be started:\n{ex.Message}\n\nStart it from {installedExePath}.",
+                    "Install to Program Files", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            // The installed copy takes over Lockdown; do not ask to turn it off on the way out.
+            _lockdownExitConfirmed = true;
             Application.Exit();
         }
 

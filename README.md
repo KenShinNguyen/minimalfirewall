@@ -58,6 +58,7 @@ The program is designed to be intuitive. For a concise user guide, see the [wiki
 - **100% Local and Private:** Minimal Firewall contains no telemetry, does not connect to the internet, and stores all rules and logs locally in your `%LocalAppData%` folder.
     
 - **Portable:** Minimal Firewall is a single executable that requires no installation. All rules are native to Windows Firewall, so no custom drivers or services are left behind.
+    - Minimal Firewall runs with administrator rights. If its executable or settings sit in a folder other programs can write to (Downloads, Desktop, a folder made under `C:\`), any program could replace it or add its own trust rules without a UAC prompt. Settings → Protection then shows a warning and **Install to Program Files**, which copies the executable to `%ProgramFiles%\MinimalFirewall` and the settings to `%ProgramData%\MinimalFirewall` (only SYSTEM and Administrators can change either). **Start with Windows** (an elevated logon task) can only be turned on for a protected copy.
     
 
 

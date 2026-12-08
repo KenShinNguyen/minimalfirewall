@@ -22,6 +22,13 @@ namespace MinimalFirewall
             AppDomain.CurrentDomain.UnhandledException += (s, e) => HandleException(e.ExceptionObject as Exception);
 
             using var mutex = new Mutex(true, AppGuid, out bool createdNew);
+            if (!createdNew &&
+                Environment.GetCommandLineArgs().Contains(WaitForPreviousInstanceArgument, StringComparer.OrdinalIgnoreCase))
+            {
+                // Started by "Install to Program Files": the copy that launched us is closing.
+                createdNew = WaitForPreviousInstance(mutex);
+            }
+
             if (createdNew)
             {
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
@@ -45,6 +52,21 @@ namespace MinimalFirewall
             else
             {
                 MessageBox.Show("Minimal Firewall is already running.", "Application Already Running", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        internal const string WaitForPreviousInstanceArgument = "--wait-for-previous";
+
+        private static bool WaitForPreviousInstance(Mutex mutex)
+        {
+            try
+            {
+                return mutex.WaitOne(TimeSpan.FromSeconds(30));
+            }
+            catch (AbandonedMutexException)
+            {
+                // The previous instance ended without releasing it; we own it now.
+                return true;
             }
         }
 
