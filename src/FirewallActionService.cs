@@ -30,7 +30,14 @@ namespace MinimalFirewall
         public FirewallSentryService SentryService => sentryService;
 
         private readonly PublisherWhitelistService _whitelistService = whitelistService;
-        private readonly TemporaryRuleManager _temporaryRuleManager = new();
+        private TemporaryRuleManager _temporaryRuleManager = new();
+
+        /// <summary>Where temporary rule expiries are kept; replaceable for tests.</summary>
+        internal TemporaryRuleManager TemporaryRuleStore
+        {
+            get => _temporaryRuleManager;
+            set => _temporaryRuleManager = value ?? throw new ArgumentNullException(nameof(value));
+        }
         private readonly WildcardRuleService _wildcardRuleService = wildcardRuleService;
         private readonly FirewallDataService _dataService = dataService;
         private readonly IFirewallBackend _policyBackend = policyBackend ?? new WindowsFirewallBackend();
@@ -147,6 +154,10 @@ namespace MinimalFirewall
             // An allow-all rule left by a crash belongs to the previous session; never carry it over.
             RemoveTemporaryAllowAllRules();
 
+            // A temporary rule without a record (lost or unreadable tracking file, or a crash
+            // between creating the rule and saving its expiry) would never expire: remove it.
+            RemoveOrphanedTemporaryRules();
+
             var expiredRules = _temporaryRuleManager.GetExpiredRules();
             if (expiredRules.Count != 0)
             {
@@ -174,6 +185,37 @@ namespace MinimalFirewall
                     SetupRuleTimer(ruleName, TimeSpan.FromTicks(Math.Max(0, (expiryUtc - DateTime.UtcNow).Ticks)));
                 }
             }
+        }
+
+        internal void RemoveOrphanedTemporaryRules()
+        {
+            var query = _ruleQueryBackend.GetAllRuleSnapshots();
+            if (!query.Succeeded || query.Value == null)
+            {
+                LogQueryFailure(query, "RemoveOrphanedTemporaryRules could not read the firewall rules.");
+                return;
+            }
+
+            var orphans = query.Value
+                .Select(rule => rule.Name)
+                .Where(name => !string.IsNullOrEmpty(name) &&
+                               name.StartsWith(TemporaryRulePrefix, StringComparison.OrdinalIgnoreCase) &&
+                               !_temporaryRuleManager.IsTracked(name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (orphans.Count == 0)
+            {
+                return;
+            }
+
+            var result = _ruleLifecycleBackend.DeleteByName(orphans);
+            if (!result.Succeeded)
+            {
+                LogLifecycleFailure(result, "RemoveOrphanedTemporaryRules failed.");
+                return;
+            }
+
+            activityLogger.LogChange("Temporary Rule Removed", $"Removed {orphans.Count} temporary rule(s) whose expiry was no longer known.");
         }
 
         /// <summary>
@@ -261,7 +303,12 @@ namespace MinimalFirewall
                 BuildAndCreateRule(ruleName, "Temporarily allows all outbound traffic.", MFWConstants.MainRuleGroup,
                     Directions.Outgoing, Actions.Allow, ProtocolTypes.Any.Value, "", "", RuleType.Program);
                 ruleCreated = true;
-                _temporaryRuleManager.Add(ruleName, DateTime.UtcNow.Add(duration));
+                if (!_temporaryRuleManager.Add(ruleName, DateTime.UtcNow.Add(duration)))
+                {
+                    // Without a saved expiry a crash would leave the allow-all behind; undo it.
+                    throw new InvalidOperationException("The expiry of the temporary allow-all rule could not be saved.");
+                }
+
                 SetupRuleTimer(ruleName, duration);
                 activityLogger.LogChange("Temporary Rule Created", $"Allowed all outbound traffic for {duration.TotalMinutes:0.##} minutes.");
                 return true;
@@ -1436,6 +1483,31 @@ namespace MinimalFirewall
             });
         }
 
+        /// <summary>
+        /// Saves the rule's expiry and arms its timer. If the expiry cannot be saved the rule is
+        /// deleted again: after a crash or restart nothing would know when it should end.
+        /// </summary>
+        internal bool TrackTemporaryRuleOrRollBack(string ruleName, DateTime expiryUtc, TimeSpan duration)
+        {
+            if (_temporaryRuleManager.Add(ruleName, expiryUtc))
+            {
+                SetupRuleTimer(ruleName, duration);
+                return true;
+            }
+
+            var rollback = _ruleLifecycleBackend.DeleteByName([ruleName]);
+            if (!rollback.Succeeded)
+            {
+                // Startup reconciliation removes it later: it carries the temporary prefix but has no record.
+                LogLifecycleFailure(rollback, $"Rolling back temporary rule '{ruleName}' after its expiry could not be saved failed.");
+            }
+
+            activityLogger.LogException(
+                "Temporary rule",
+                new InvalidOperationException($"The expiry of '{ruleName}' could not be saved, so the rule was removed."));
+            return false;
+        }
+
         private void CreateTemporaryAllowRule(string appPath, string serviceName, string direction, TimeSpan duration)
         {
             if (!ParseActionString($"Allow ({direction})", out Actions parsedAction, out Directions parsedDirection))
@@ -1456,8 +1528,7 @@ namespace MinimalFirewall
                     // Added "MFW - " prefix so the timer and rule manager track the exact firewall rule name
                     string ruleName = $"MFW - Temp Allow - {baseName} - {dirStr} - {guid}{suffix}";
                     CreateServiceRule(ruleName, serviceName, dir, parsedAction, proto, appPath);
-                    _temporaryRuleManager.Add(ruleName, expiry);
-                    SetupRuleTimer(ruleName, duration);
+                    TrackTemporaryRuleOrRollBack(ruleName, expiry, duration);
                 });
                 activityLogger.LogChange("Temporary Rule Created", $"Allowed {baseName} (service) for {duration.TotalMinutes} minutes.");
             }
@@ -1467,8 +1538,7 @@ namespace MinimalFirewall
                 string ruleName = $"MFW - Temp Allow - {baseName} - {direction} - {guid}";
                 CreateApplicationRule(ruleName, appPath, parsedDirection, parsedAction, ProtocolTypes.Any.Value, description);
 
-                _temporaryRuleManager.Add(ruleName, expiry);
-                SetupRuleTimer(ruleName, duration);
+                TrackTemporaryRuleOrRollBack(ruleName, expiry, duration);
                 activityLogger.LogChange("Temporary Rule Created", $"Allowed {baseName} ({appPath}) for {duration.TotalMinutes} minutes.");
             }
         }
