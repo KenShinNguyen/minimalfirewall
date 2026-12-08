@@ -103,6 +103,57 @@ public sealed class SecureInstallTests : IDisposable
     }
 
     [Fact]
+    public void Install_UnprotectedInstallFolder_FailsBeforeWritingTheExecutable()
+    {
+        var result = Run(checkInstallDir: _ => LocationSecurityResult.Insecure("Users can add files."));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("nothing was installed", result.Message);
+        Assert.False(File.Exists(Path.Combine(_installDir, "Minimal.Firewall.exe")));
+        Assert.False(File.Exists(Path.Combine(_installDir, "Minimal.Firewall.exe.new")));
+    }
+
+    [Fact]
+    public void Install_WithoutCarryingOverAutoAllowEntries_LeavesThemBehind()
+    {
+        File.WriteAllText(Path.Combine(_portableDir, "trusted_publishers.json"), "{}");
+
+        var result = Run(carryOver: false);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.True(File.Exists(Path.Combine(_dataDir, "settings.json")));
+        Assert.False(File.Exists(Path.Combine(_dataDir, "wildcard_rules.json")));
+        Assert.False(File.Exists(Path.Combine(_dataDir, "trusted_publishers.json")));
+        Assert.Contains("not carried over", result.Message);
+    }
+
+    [Fact]
+    public void DescribeTrustEntries_ListsWildcardsAndPublishers()
+    {
+        File.WriteAllText(Path.Combine(_portableDir, "wildcard_rules.json"),
+            "[{\"FolderPath\":\"C:\\\\Users\\\\me\\\\AppData\\\\Local\\\\Temp\",\"ExeName\":\"\",\"Action\":\"Allow\"}]");
+        File.WriteAllText(Path.Combine(_portableDir, "trusted_publishers.json"),
+            "{\"Version\":2,\"Certificates\":[{\"Sha256Thumbprint\":\"AB\",\"DisplayName\":\"Evil Corp\",\"Subject\":\"CN=Evil Corp\"}]}");
+
+        var lines = SecureInstallService.DescribeTrustEntries(_portableDir);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Contains("Allow", lines[0]);
+        Assert.Contains(@"AppData\Local\Temp", lines[0]);
+        Assert.Equal("Trusted publisher: Evil Corp", lines[1]);
+    }
+
+    [Fact]
+    public void DescribeTrustEntries_ReportsUnreadableFiles()
+    {
+        File.WriteAllText(Path.Combine(_portableDir, "wildcard_rules.json"), "{ not json");
+
+        var lines = SecureInstallService.DescribeTrustEntries(_portableDir);
+
+        Assert.Equal(new[] { "wildcard_rules.json (could not be read)" }, lines);
+    }
+
+    [Fact]
     public void Install_WithoutSettingsToCopy_StillMarksTheProtectedFolder()
     {
         foreach (var file in Directory.GetFiles(_portableDir, "*.json"))
@@ -161,7 +212,9 @@ public sealed class SecureInstallTests : IDisposable
         bool startWithWindows = false,
         Func<string, LocationSecurityResult>? checkExe = null,
         Func<string, LocationSecurityResult>? checkData = null,
-        Func<string, bool>? enableStartup = null)
+        Func<string, bool>? enableStartup = null,
+        bool carryOver = true,
+        Func<string, LocationSecurityResult>? checkInstallDir = null)
         => SecureInstallService.Install(
             _exe,
             _portableDir,
@@ -180,5 +233,7 @@ public sealed class SecureInstallTests : IDisposable
                 Directory.CreateDirectory(path);
                 return true;
             },
-            enableStartup ?? (_ => true));
+            enableStartup ?? (_ => true),
+            carryOver,
+            checkInstallDir ?? (_ => LocationSecurityResult.Secure));
 }

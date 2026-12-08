@@ -13,10 +13,18 @@ namespace MinimalFirewall
         internal static string InstallDirectory =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "MinimalFirewall");
 
+        /// <summary>
+        /// Files whose entries make Minimal Firewall allow programs on its own. When they come from
+        /// a location other programs could change, the user confirms them before they move into
+        /// the protected folder (see <see cref="DescribeTrustEntries"/>).
+        /// </summary>
+        internal static readonly IReadOnlyList<string> AutoAllowFileNames = ["wildcard_rules.json", "trusted_publishers.json"];
+
         public static SecureInstallResult Install(
             string currentExePath,
             string currentConfigRoot,
-            bool startWithWindows)
+            bool startWithWindows,
+            bool carryOverAutoAllowEntries)
             => Install(
                 currentExePath,
                 currentConfigRoot,
@@ -26,7 +34,9 @@ namespace MinimalFirewall
                 path => SecureLocationInspector.CheckExecutable(path),
                 directory => SecureLocationInspector.CheckDataDirectory(directory, ConfigPathManager.TrustFileNames),
                 SecureDirectory.TryCreateAdminOnly,
-                exePath => new StartupService(exePath).SetStartup(true));
+                exePath => new StartupService(exePath).SetStartup(true),
+                carryOverAutoAllowEntries,
+                directory => SecureLocationInspector.CheckDirectory(directory));
 
         internal static SecureInstallResult Install(
             string currentExePath,
@@ -37,18 +47,30 @@ namespace MinimalFirewall
             Func<string, LocationSecurityResult> checkExecutable,
             Func<string, LocationSecurityResult> checkDataDirectory,
             Func<string, bool> createAdminOnlyDirectory,
-            Func<string, bool> enableStartup)
+            Func<string, bool> enableStartup,
+            bool carryOverAutoAllowEntries = true,
+            Func<string, LocationSecurityResult>? checkInstallDirectory = null)
         {
+            string? staging = null;
             try
             {
-                // 1. Executable. Program Files is admin-only, and a new folder inherits that.
+                // 1. Executable. Program Files is admin-only, and a new folder inherits that. The
+                // folder is checked before anything is written into it, and the exe afterwards.
                 Directory.CreateDirectory(installDirectory);
+                var folderCheck = (checkInstallDirectory ?? checkDataDirectory)(installDirectory);
+                if (!folderCheck.IsSecure)
+                {
+                    return new SecureInstallResult(false, null,
+                        $"{installDirectory} is not protected, so nothing was installed there.\n\n{folderCheck.Problem}");
+                }
+
                 string targetExe = Path.Combine(installDirectory, Path.GetFileName(currentExePath));
                 if (!PathsEqual(currentExePath, targetExe))
                 {
-                    string staging = targetExe + ".new";
+                    staging = targetExe + ".new";
                     File.Copy(currentExePath, staging, overwrite: true);
                     File.Move(staging, targetExe, overwrite: true);
+                    staging = null;
                 }
 
                 var exeCheck = checkExecutable(targetExe);
@@ -75,6 +97,11 @@ namespace MinimalFirewall
                 {
                     foreach (string name in ConfigPathManager.StateFileNames)
                     {
+                        if (!carryOverAutoAllowEntries && AutoAllowFileNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
                         string source = Path.Combine(currentConfigRoot, name);
                         if (File.Exists(source))
                         {
@@ -106,7 +133,9 @@ namespace MinimalFirewall
                             ? "\n\"Start with Windows\" now starts the installed copy."
                             : "\n\"Start with Windows\" could not be moved to the installed copy; turn it on again from the installed copy."
                         : string.Empty) +
-                    "\n\nWildcard rules and trusted publishers were copied as they were. If other programs could have changed them, review them in the installed copy.";
+                    (carryOverAutoAllowEntries || hasProtectedSettings
+                        ? string.Empty
+                        : "\n\nWildcard rules and trusted publishers were not carried over; add the ones you need again in the installed copy.");
 
                 return new SecureInstallResult(true, targetExe, message);
             }
@@ -114,7 +143,91 @@ namespace MinimalFirewall
             {
                 return new SecureInstallResult(false, null, $"Installation failed: {ex.Message}");
             }
+            finally
+            {
+                if (staging != null)
+                {
+                    TryDelete(staging);
+                }
+            }
         }
+
+        private static void TryDelete(string path)
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Report($"[WARN] Could not remove the install staging file {path}: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// One line per entry that makes Minimal Firewall allow programs on its own: wildcard
+        /// folders and trusted publishers. Shown to the user before these move into the protected
+        /// folder, because other programs may have added entries while they lived elsewhere.
+        /// </summary>
+        public static IReadOnlyList<string> DescribeTrustEntries(string configRoot)
+        {
+            var lines = new List<string>();
+
+            string wildcards = Path.Combine(configRoot, "wildcard_rules.json");
+            if (File.Exists(wildcards))
+            {
+                try
+                {
+                    using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(wildcards));
+                    if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
+                    {
+                        foreach (var rule in document.RootElement.EnumerateArray())
+                        {
+                            string folder = ReadString(rule, "FolderPath");
+                            string exe = ReadString(rule, "ExeName");
+                            string action = ReadString(rule, "Action");
+                            lines.Add($"Wildcard ({(action.Length > 0 ? action : "?")}): " +
+                                      (exe.Length > 0 ? Path.Combine(folder, exe) : Path.Combine(folder, "*")));
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+                {
+                    lines.Add("wildcard_rules.json (could not be read)");
+                }
+            }
+
+            string publishers = Path.Combine(configRoot, "trusted_publishers.json");
+            if (File.Exists(publishers))
+            {
+                try
+                {
+                    using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(publishers));
+                    if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                        document.RootElement.TryGetProperty("Certificates", out var certificates) &&
+                        certificates.ValueKind == System.Text.Json.JsonValueKind.Array)
+                    {
+                        foreach (var certificate in certificates.EnumerateArray())
+                        {
+                            lines.Add($"Trusted publisher: {ReadString(certificate, "DisplayName")}");
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+                {
+                    lines.Add("trusted_publishers.json (could not be read)");
+                }
+            }
+
+            return lines;
+        }
+
+        private static string ReadString(System.Text.Json.JsonElement element, string property) =>
+            element.ValueKind == System.Text.Json.JsonValueKind.Object &&
+            element.TryGetProperty(property, out var value) &&
+            value.ValueKind == System.Text.Json.JsonValueKind.String
+                ? value.GetString() ?? string.Empty
+                : string.Empty;
 
         private static bool PathsEqual(string left, string right) =>
             string.Equals(

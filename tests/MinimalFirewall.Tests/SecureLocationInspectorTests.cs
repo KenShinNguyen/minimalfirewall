@@ -155,6 +155,29 @@ public sealed class SecureLocationInspectorTests
     }
 
     [Fact]
+    public void CheckDataDirectory_ExistingFileWithUnreadablePermissions_IsNotSecure()
+    {
+        // Missing and unreadable used to look the same; only missing is harmless.
+        var reader = ProgramDataLayout();
+        reader.AddUnreadable(@"C:\ProgramData\MinimalFirewall\trusted_publishers.json");
+
+        var result = SecureLocationInspector.CheckDataDirectory(@"C:\ProgramData\MinimalFirewall", ["settings.json", "trusted_publishers.json"], reader);
+
+        Assert.False(result.IsSecure);
+        Assert.Contains("could not be read", result.Problem);
+    }
+
+    [Fact]
+    public void CheckDirectory_ChecksTheFolderChainOnly()
+    {
+        var reader = ProgramFilesLayout();
+
+        Assert.True(SecureLocationInspector.CheckDirectory(InstallDir, reader).IsSecure);
+        reader.Add(InstallDir, Owner(Admins), Allow(Users, FileSystemRights.CreateFiles));
+        Assert.False(SecureLocationInspector.CheckDirectory(InstallDir, reader).IsSecure);
+    }
+
+    [Fact]
     public void CheckDataDirectory_ProgramDataDefaultsForUsers_AreNotSecure()
     {
         // A folder created in ProgramData without a protected ACL inherits "Users: create files".
@@ -231,6 +254,12 @@ public sealed class SecureLocationInspectorTests
             _entries[Key(path)] = new PathSecurityInfo(owner, entries);
 
         public void Remove(string path) => _entries.Remove(Key(path));
+
+        private readonly HashSet<string> _unreadable = new(StringComparer.OrdinalIgnoreCase);
+
+        public void AddUnreadable(string path) => _unreadable.Add(Key(path));
+
+        public bool Exists(string path) => _entries.ContainsKey(Key(path)) || _unreadable.Contains(Key(path));
 
         public PathSecurityInfo? Read(string path) =>
             _entries.TryGetValue(Key(path), out var info) ? info : null;
