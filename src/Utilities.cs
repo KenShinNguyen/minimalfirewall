@@ -218,6 +218,11 @@ namespace MinimalFirewall
                 return absolutePath;
             }
 
+            if (IsKernelProgram(absolutePath))
+            {
+                return "System";
+            }
+
             foreach (var kvp in _envVarMap.OrderByDescending(x => x.Key.Length))
             {
                 if (absolutePath.StartsWith(kvp.Key, StringComparison.OrdinalIgnoreCase))
@@ -234,6 +239,11 @@ namespace MinimalFirewall
             if (string.IsNullOrEmpty(environmentPath))
             {
                 return environmentPath;
+            }
+
+            if (IsKernelProgram(environmentPath))
+            {
+                return "System";
             }
 
             try
