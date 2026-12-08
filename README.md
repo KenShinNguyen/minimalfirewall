@@ -39,7 +39,7 @@ The program is designed to be intuitive. For a concise user guide, see the [wiki
 
 - **Firewall Auditing & History Log:** The Audit tab serves as an active ledger of all firewall changes on your system. 
     - **Active Interception:** Minimal Firewall tracks exactly how new rules are handled with a dedicated "Intervention" column. 
-    - **Smart OS Handling:** Windows "Allow" rules are automatically disabled to prevent unauthorized bypasses, while explicit OS "Block" rules are safely retained (this behavior is customizable in settings).
+    - **Smart OS Handling:** Rules that belong to Windows are kept as they are. A rule counts as Windows' own only when its program is the kernel or a file in a folder only administrators can change (inside the Windows folder, or signed by Microsoft elsewhere), or, for rules without a program, when its name or group points to a resource in such a module or to a Microsoft app package. Any other new rule is disabled and shown for review, even if it merely *looks* like a Windows rule.
     - **Visual Ledger:** Rules are intuitively color-coded based on the action taken: Gray for auto-handled Microsoft rules, Green for allowed connections, and Red for blocked rules.
     - **Batch Management:** Select multiple entries to allow, disable, or delete rules in bulk.
     
