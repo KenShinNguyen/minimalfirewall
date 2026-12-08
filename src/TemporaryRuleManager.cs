@@ -45,7 +45,7 @@ namespace MinimalFirewall
             return new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         }
 
-        private void Save()
+        private bool Save()
         {
             lock (_fileLock)
             {
@@ -60,19 +60,35 @@ namespace MinimalFirewall
                     var rulesToSave = new Dictionary<string, DateTime>(_temporaryRules, StringComparer.OrdinalIgnoreCase);
                     string json = JsonSerializer.Serialize(rulesToSave, TempRuleJsonContext.Default.DictionaryStringDateTime);
                     FileUtility.WriteAllTextAtomic(_storagePath, json);
+                    return true;
                 }
                 catch (Exception ex)
                 {
                     AppLog.Report($"[ERROR] Failed to save temporary rules: {ex.Message}");
+                    return false;
                 }
             }
         }
 
-        public void Add(string ruleName, DateTime expiryTimeUtc)
+        /// <summary>
+        /// Records a temporary rule's expiry. Returns false when the record could not be saved:
+        /// the caller must then remove the rule, because after a crash or restart nothing would
+        /// know when it expires.
+        /// </summary>
+        public bool Add(string ruleName, DateTime expiryTimeUtc)
         {
             _temporaryRules[ruleName] = expiryTimeUtc;
-            Save();
+            if (Save())
+            {
+                return true;
+            }
+
+            _temporaryRules.TryRemove(ruleName, out _);
+            return false;
         }
+
+        /// <summary>Whether a rule name is tracked here (expired or not).</summary>
+        public bool IsTracked(string ruleName) => _temporaryRules.ContainsKey(ruleName);
 
         public void Remove(string ruleName)
         {
