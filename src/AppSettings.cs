@@ -37,6 +37,7 @@ namespace MinimalFirewall
         private bool _autoAllowWhitelistedPublishers = false;
         private bool _autoAllowSystemSignedApps = false;
         private bool _alertOnForeignRules = true;
+        private bool? _enableWslSupport;
         private bool _filterPrograms = true;
         private bool _filterServices = true;
         private bool _filterUwp = true;
@@ -100,6 +101,13 @@ namespace MinimalFirewall
         {
             get => _alertOnForeignRules; set => SetField(ref _alertOnForeignRules, value);
         }
+        /// <summary>
+        /// Lets WSL2/Hyper-V reach the Internet in Lockdown Mode by allowing the kernel (System)
+        /// and Internet Connection Sharing to any address. Null until first resolved: settings
+        /// written by an older version have no value, and the app then turns it on only when WSL
+        /// distributions are registered, so existing WSL setups keep working.
+        /// </summary>
+        public bool? EnableWslSupport { get => _enableWslSupport; set => SetField(ref _enableWslSupport, value); }
         public bool FilterPrograms { get => _filterPrograms; set => SetField(ref _filterPrograms, value); }
         public bool FilterServices { get => _filterServices; set => SetField(ref _filterServices, value); }
         public bool FilterUwp { get => _filterUwp; set => SetField(ref _filterUwp, value); }

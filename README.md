@@ -26,6 +26,8 @@ The program is designed to be intuitive. For a concise user guide, see the [wiki
 ## Core Features
 
 - **Lockdown Mode:** The heart of Minimal Firewall. When enabled, it configures the Windows Firewall to block all outbound connections that don't have an explicit "Allow" rule. 
+    - Lockdown adds a few system rules so Windows stays online (DHCP, DNS, network status, certificate checks). The kernel (System) may only reach the local network, and SMB/NetBIOS (TCP 445/139) to Internet addresses is always blocked so Windows cannot leak NTLM credentials to remote servers.
+    - WSL2/Hyper-V needs the kernel to reach any address. Turn on **Settings → Protection → Allow WSL2/Hyper-V Internet access in Lockdown** if you use WSL (it starts on automatically when WSL distributions are installed). SMB to the Internet stays blocked either way.
     
 - **Real-Time Connection Alerts:** Get instant notifications when a blocked program attempts network access. Choose between interactive pop-ups for immediate action or silent, in-app alerts on the dashboard to review later.
     

@@ -29,6 +29,13 @@ namespace MinimalFirewall
         private MainViewModel _mainViewModel = null!;
         private readonly FirewallConfigTransferCoordinator _transferCoordinator = new();
         private ImageList _appImageList = null!;
+        private readonly CheckBox wslSupportCheck = new()
+        {
+            Name = "wslSupportCheck",
+            Text = "Allow WSL2/Hyper-V Internet access in Lockdown",
+            AutoSize = true,
+            UseVisualStyleBackColor = true,
+        };
 
 
         public event Action? ThemeChanged;
@@ -138,7 +145,8 @@ namespace MinimalFirewall
                 Row(autoAllowSystemSignedAppsCheck),
                 Row(viewTrustedCertsButton),
                 Row(excludedFoldersButton),
-                Row(auditAlertsSwitch));
+                Row(auditAlertsSwitch),
+                Row(wslSupportCheck));
 
             var data = Card("Rules & data",
                 Row(exportRulesButton, importMergeButton, importReplaceButton),
@@ -294,6 +302,7 @@ namespace MinimalFirewall
             autoAllowWhitelistedPublishersCheck.CheckedChanged += new System.EventHandler(AutoAllowWhitelistedPublishersCheck_CheckedChanged);
             autoAllowSystemSignedAppsCheck.CheckedChanged += new System.EventHandler(AutoAllowSystemSignedAppsCheck_CheckedChanged);
             auditAlertsSwitch.CheckedChanged += new System.EventHandler(AuditAlertsSwitch_CheckedChanged);
+            wslSupportCheck.CheckedChanged += new System.EventHandler(WslSupportCheck_CheckedChanged);
             autoRefreshTextBox.Leave += new System.EventHandler(AutoRefreshTextBox_Leave);
 
             if (_appImageList != null && _appImageList.Images.ContainsKey("coffee.png"))
@@ -349,6 +358,7 @@ namespace MinimalFirewall
             autoAllowWhitelistedPublishersCheck.Checked = _appSettings.AutoAllowWhitelistedPublishers;
             autoAllowSystemSignedAppsCheck.Checked = _appSettings.AutoAllowSystemSignedApps;
             auditAlertsSwitch.Checked = _appSettings.AlertOnForeignRules;
+            wslSupportCheck.Checked = _appSettings.EnableWslSupport == true;
             managePublishersButton.Enabled = true;
             dnsRefreshNumericUpDown.Value = _appSettings.DnsRefreshIntervalMinutes > 0 ? _appSettings.DnsRefreshIntervalMinutes : 4;
             searchEngineComboBox.SelectedItem = searchEngineComboBox.Items.Contains(_appSettings.SearchEngine) ? _appSettings.SearchEngine : "Google";
@@ -516,6 +526,30 @@ namespace MinimalFirewall
         private void AuditAlertsSwitch_CheckedChanged(object? sender, EventArgs e)
         {
             _appSettings?.AlertOnForeignRules = auditAlertsSwitch.Checked;
+        }
+
+        private void WslSupportCheck_CheckedChanged(object? sender, EventArgs e)
+        {
+            if (_appSettings == null || _actionsService == null)
+            {
+                return;
+            }
+
+            bool enabled = wslSupportCheck.Checked;
+            if (_appSettings.EnableWslSupport == enabled && _actionsService.WslSupportEnabled == enabled)
+            {
+                return;
+            }
+
+            _appSettings.EnableWslSupport = enabled;
+            _actionsService.WslSupportEnabled = enabled;
+            _activityLogger?.LogChange("WSL2/Hyper-V support", enabled ? "Enabled" : "Disabled");
+
+            // Lockdown rules are only present while Lockdown is on; apply the new scope right away.
+            if (MainViewModel.IsLockedDown)
+            {
+                _actionsService.EnsureLockdownPrerequisitesOnStartup();
+            }
         }
 
         private void AutoRefreshTextBox_Leave(object? sender, EventArgs e)

@@ -54,6 +54,36 @@ namespace MinimalFirewall
         private const string CryptoRuleName = "Minimal Firewall System - Certificate Checks";
         private const string DhcpRuleName = "Minimal Firewall System - DHCP Client";
         private const string NcsiRuleName = "Minimal Firewall System - Network Status (NCSI)";
+        internal const string KernelRuleName = "Minimal Firewall System - Kernel/Hyper-V";
+        internal const string WslRelayRuleName = "Minimal Firewall System - WSL Relay (ICS)";
+        internal const string SmbInternetBlockRuleName = "Minimal Firewall System - Block SMB to Internet";
+
+        // Every public IPv4 range plus IPv6 global unicast (2000::/3). Private, CGNAT (100.64/10,
+        // used by Tailscale and similar), loopback, link-local and multicast ranges are left out,
+        // so file shares on the local network and over private VPNs keep working.
+        internal const string InternetRemoteAddresses =
+            "1.0.0.0-9.255.255.255," +
+            "11.0.0.0-100.63.255.255," +
+            "100.128.0.0-126.255.255.255," +
+            "128.0.0.0-169.253.255.255," +
+            "169.255.0.0-172.15.255.255," +
+            "172.32.0.0-192.167.255.255," +
+            "192.169.0.0-223.255.255.255," +
+            "2000::-3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff";
+
+        private volatile bool _wslSupportEnabled;
+
+        /// <summary>
+        /// When on, Lockdown also lets the kernel (System) and Internet Connection Sharing reach any
+        /// address, which WSL2 and Hyper-V NAT need. When off, the kernel only reaches the local
+        /// subnet. Changing it while Lockdown is on takes effect after
+        /// <see cref="EnsureLockdownPrerequisitesOnStartup"/> (or the next Lockdown toggle).
+        /// </summary>
+        public bool WslSupportEnabled
+        {
+            get => _wslSupportEnabled;
+            set => _wslSupportEnabled = value;
+        }
         internal const string BlockAllOutboundRuleName = "Minimal Firewall System - Block All Outbound";
         internal const string BlockAllInboundRuleName = "Minimal Firewall System - Block All Inbound";
         private const string BlockAllDescription =
@@ -674,7 +704,8 @@ namespace MinimalFirewall
             string localPorts,
             bool enable,
             SystemFirewallRuleDirection direction = SystemFirewallRuleDirection.Outbound,
-            SystemFirewallRuleAction action = SystemFirewallRuleAction.Allow)
+            SystemFirewallRuleAction action = SystemFirewallRuleAction.Allow,
+            string remoteAddresses = "*")
         {
             var definition = new SystemFirewallRuleDefinition(
                 ruleName,
@@ -686,7 +717,8 @@ namespace MinimalFirewall
                 protocol,
                 remotePorts,
                 localPorts,
-                Enabled: true);
+                Enabled: true,
+                RemoteAddresses: remoteAddresses);
 
             var result = enable
                 ? _systemRuleBackend.EnsureRule(definition)
@@ -1038,10 +1070,14 @@ namespace MinimalFirewall
 
         protected virtual void PrepareLockdownPrerequisites(bool enableLockdown)
         {
+            bool wslSupport = _wslSupportEnabled;
             if (!ManageCryptoServiceRule(enableLockdown) ||
                 !ManageDhcpClientRule(enableLockdown) ||
                 !ManageNetworkStatusRule(enableLockdown) ||
-                !ManageWslRules(enableLockdown))
+                !ManageDnsClientRules(enableLockdown) ||
+                !ManageKernelRule(enableLockdown, wslSupport) ||
+                !ManageWslRelayRule(enableLockdown && wslSupport) ||
+                !ManageSmbInternetBlockRule(enableLockdown))
             {
                 throw new InvalidOperationException(
                     "One or more system firewall rules could not be prepared for the requested Lockdown state.");
@@ -1102,38 +1138,12 @@ namespace MinimalFirewall
             }
         }
 
-        private bool ManageWslRules(bool enable)
+        // DNS Client (Dnscache). Every program depends on it, so it is part of the core set.
+        private bool ManageDnsClientRules(bool enable)
         {
-            // SharedAccess (ICS)
-            if (!ManageSystemRule(
-                "Minimal Firewall System - WSL Relay (ICS)",
-                "Allows Internet Connection Sharing for WSL2/Hyper-V.",
-                "svchost.exe",
-                "SharedAccess",
-                SystemFirewallRuleProtocol.Any,
-                "*", "*",
-                enable))
-            {
-                return false;
-            }
-
-            // System (PID 4)
-            if (!ManageSystemRule(
-                "Minimal Firewall System - Kernel/Hyper-V",
-                "Allows the System process (PID 4) for WSL2 vSwitch traffic.",
-                "System",
-                "",
-                SystemFirewallRuleProtocol.Any,
-                "*", "*",
-                enable))
-            {
-                return false;
-            }
-
-            // DNS Client (Dnscache)
             if (!ManageSystemRule(
                 "Minimal Firewall System - DNS Client",
-                "Allows Windows to resolve domain names (Essential for WSL).",
+                "Allows Windows to resolve domain names. Essential for network connectivity in Lockdown Mode.",
                 "svchost.exe",
                 "Dnscache",
                 SystemFirewallRuleProtocol.Udp,
@@ -1143,20 +1153,101 @@ namespace MinimalFirewall
                 return false;
             }
 
-            // DNS Client (Dnscache) - TCP for DoH (443), DoT (853), and TCP/53 fallback
-            if (!ManageSystemRule(
+            // TCP for DoH (443), DoT (853), and TCP/53 fallback
+            return ManageSystemRule(
                 "Minimal Firewall System - DNS Client (TCP)",
                 "Allows the DNS Client (Dnscache) to use DNS-over-HTTPS, DNS-over-TLS, and TCP DNS fallback.",
                 "svchost.exe",
                 "Dnscache",
                 SystemFirewallRuleProtocol.Tcp,
                 "53,443,853", "*",
-                enable))
-            {
-                return false;
-            }
+                enable);
+        }
 
-            return true;
+        /// <summary>
+        /// The System process (PID 4) sends kernel traffic: SMB/NetBIOS file sharing, IPv6
+        /// neighbour discovery and the NAT that WSL2/Hyper-V use. By default it only reaches the
+        /// local subnet. Only with WSL support on may it reach any address.
+        /// </summary>
+        internal static SystemFirewallRuleDefinition KernelRuleDefinition(bool wslSupport)
+            => new(
+                KernelRuleName,
+                wslSupport
+                    ? "Allows the System process (PID 4) to reach any address, for WSL2/Hyper-V NAT traffic. SMB to the Internet stays blocked by a separate rule."
+                    : "Allows the System process (PID 4) to reach the local subnet (file sharing, IPv6 neighbour discovery). Turn on WSL2/Hyper-V support in Settings if WSL needs Internet access.",
+                ApplicationName: "System",
+                ServiceName: string.Empty,
+                SystemFirewallRuleDirection.Outbound,
+                SystemFirewallRuleAction.Allow,
+                SystemFirewallRuleProtocol.Any,
+                RemotePorts: "*",
+                LocalPorts: "*",
+                Enabled: true,
+                RemoteAddresses: wslSupport ? "*" : "LocalSubnet");
+
+        private bool ManageKernelRule(bool enable, bool wslSupport)
+        {
+            var definition = KernelRuleDefinition(wslSupport);
+            return ManageSystemRule(
+                definition.Name,
+                definition.Description,
+                definition.ApplicationName,
+                definition.ServiceName,
+                definition.Protocol,
+                definition.RemotePorts,
+                definition.LocalPorts,
+                enable,
+                remoteAddresses: definition.RemoteAddresses);
+        }
+
+        // Internet Connection Sharing relays WSL2/Hyper-V traffic. Only needed with WSL support on;
+        // otherwise the rule is removed so SharedAccess gets no blanket allow.
+        private bool ManageWslRelayRule(bool enable)
+        {
+            return ManageSystemRule(
+                WslRelayRuleName,
+                "Allows Internet Connection Sharing for WSL2/Hyper-V.",
+                "svchost.exe",
+                "SharedAccess",
+                SystemFirewallRuleProtocol.Any,
+                "*", "*",
+                enable);
+        }
+
+        /// <summary>
+        /// Blocks SMB and NetBIOS session traffic (TCP 445/139) to public addresses. A link such as
+        /// file://attacker.example/share would otherwise make Windows send the user's NTLM hash to
+        /// that server. Block rules win over allow rules, so this holds even with WSL support on.
+        /// </summary>
+        internal static SystemFirewallRuleDefinition SmbInternetBlockRuleDefinition()
+            => new(
+                SmbInternetBlockRuleName,
+                "Blocks SMB/NetBIOS (TCP 445, 139) to Internet addresses so Windows cannot leak NTLM credentials to remote servers. Local network and private VPN shares are not affected.",
+                ApplicationName: string.Empty,
+                ServiceName: string.Empty,
+                SystemFirewallRuleDirection.Outbound,
+                SystemFirewallRuleAction.Block,
+                SystemFirewallRuleProtocol.Tcp,
+                RemotePorts: "139,445",
+                LocalPorts: "*",
+                Enabled: true,
+                RemoteAddresses: InternetRemoteAddresses);
+
+        private bool ManageSmbInternetBlockRule(bool enable)
+        {
+            var definition = SmbInternetBlockRuleDefinition();
+            return ManageSystemRule(
+                definition.Name,
+                definition.Description,
+                definition.ApplicationName,
+                definition.ServiceName,
+                definition.Protocol,
+                definition.RemotePorts,
+                definition.LocalPorts,
+                enable,
+                definition.Direction,
+                definition.Action,
+                definition.RemoteAddresses);
         }
 
         public void ProcessPendingConnection(PendingConnectionViewModel pending, string decision, TimeSpan duration = default, bool trustPublisher = false)

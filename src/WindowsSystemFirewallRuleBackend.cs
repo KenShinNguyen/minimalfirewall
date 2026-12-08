@@ -58,7 +58,9 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
                     definition.LocalPorts,
                     definition.RemotePorts,
                     string.Empty,
-                    string.Empty,
+                    SystemFirewallRuleMapper.IsAnyAddress(definition.RemoteAddresses)
+                        ? string.Empty
+                        : definition.RemoteAddresses,
                     string.Empty,
                     FirewallRuleCreationProfile.All,
                     "All"));
@@ -144,7 +146,8 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
                     rule.Action,
                     rule.Protocol,
                     rule.ApplicationName,
-                    rule.serviceName))
+                    rule.serviceName,
+                    rule.RemoteAddresses))
             {
                 return SystemFirewallRuleState.Mismatched;
             }
@@ -261,6 +264,8 @@ internal static class SystemFirewallRuleMapper
     /// Whether a live rule has the definition's direction, action and protocol, and the same
     /// "has an application / has a service" target. Paths are not compared because Windows may
     /// store a normalized form of the application name.
+    /// When <paramref name="remoteAddresses"/> is given, the remote address scope must match too,
+    /// so a rule that was narrowed (or widened) by a later version is replaced instead of kept.
     /// </summary>
     public static bool HasSameShape(
         SystemFirewallRuleDefinition definition,
@@ -268,12 +273,133 @@ internal static class SystemFirewallRuleMapper
         NET_FW_ACTION_ action,
         int protocol,
         string? applicationName,
-        string? serviceName)
+        string? serviceName,
+        string? remoteAddresses = null)
         => direction == ToComDirection(definition.Direction) &&
            action == ToComAction(definition.Action) &&
            protocol == ToComProtocol(definition.Protocol) &&
            string.IsNullOrWhiteSpace(applicationName) == string.IsNullOrWhiteSpace(definition.ApplicationName) &&
-           string.IsNullOrWhiteSpace(serviceName) == string.IsNullOrWhiteSpace(definition.ServiceName);
+           string.IsNullOrWhiteSpace(serviceName) == string.IsNullOrWhiteSpace(definition.ServiceName) &&
+           (remoteAddresses is null || SameAddressScope(remoteAddresses, definition.RemoteAddresses));
+
+    public static bool IsAnyAddress(string? addresses)
+        => string.IsNullOrWhiteSpace(addresses) || addresses.Trim() == "*";
+
+    /// <summary>
+    /// Compares two RemoteAddresses values as sets. Keywords compare case-insensitively and
+    /// IP addresses (also the ends of a range) are compared in canonical form, because Windows
+    /// may hand back "2000::-3FFF:…" for a range that was written in lower case.
+    /// </summary>
+    public static bool SameAddressScope(string? left, string? right)
+    {
+        var leftSet = NormalizeAddressScope(left);
+        var rightSet = NormalizeAddressScope(right);
+        return leftSet.SetEquals(rightSet);
+    }
+
+    private static HashSet<string> NormalizeAddressScope(string? addresses)
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        if (IsAnyAddress(addresses))
+        {
+            result.Add("*");
+            return result;
+        }
+
+        foreach (var token in addresses!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (token == "*")
+            {
+                result.Clear();
+                result.Add("*");
+                return result;
+            }
+
+            result.Add(NormalizeAddressToken(token));
+        }
+
+        return result;
+    }
+
+    private static string NormalizeAddressToken(string token)
+    {
+        int dash = token.IndexOf('-');
+        if (dash > 0 &&
+            System.Net.IPAddress.TryParse(token[..dash], out var start) &&
+            System.Net.IPAddress.TryParse(token[(dash + 1)..], out var end))
+        {
+            return start.Equals(end)
+                ? start.ToString().ToLowerInvariant()
+                : $"{start}-{end}".ToLowerInvariant();
+        }
+
+        int slash = token.IndexOf('/');
+        if (slash > 0 &&
+            System.Net.IPAddress.TryParse(token[..slash], out var network) &&
+            TryGetPrefixLength(token[(slash + 1)..], network, out int prefixLength))
+        {
+            // "a/len" and "a/mask" both describe the range of every address under the prefix.
+            byte[] first = network.GetAddressBytes();
+            byte[] last = (byte[])first.Clone();
+            for (int bit = prefixLength; bit < first.Length * 8; bit++)
+            {
+                int index = bit / 8;
+                byte mask = (byte)(0x80 >> (bit % 8));
+                first[index] = (byte)(first[index] & ~mask);
+                last[index] = (byte)(last[index] | mask);
+            }
+
+            var rangeStart = new System.Net.IPAddress(first);
+            var rangeEnd = new System.Net.IPAddress(last);
+            return rangeStart.Equals(rangeEnd)
+                ? rangeStart.ToString().ToLowerInvariant()
+                : $"{rangeStart}-{rangeEnd}".ToLowerInvariant();
+        }
+
+        return System.Net.IPAddress.TryParse(token, out var single)
+            ? single.ToString().ToLowerInvariant()
+            : token.ToLowerInvariant();
+    }
+
+    private static bool TryGetPrefixLength(string value, System.Net.IPAddress network, out int prefixLength)
+    {
+        int maxBits = network.GetAddressBytes().Length * 8;
+        if (int.TryParse(value, out prefixLength))
+        {
+            return prefixLength >= 0 && prefixLength <= maxBits;
+        }
+
+        prefixLength = 0;
+        if (!System.Net.IPAddress.TryParse(value, out var mask) ||
+            mask.AddressFamily != network.AddressFamily)
+        {
+            return false;
+        }
+
+        bool seenZero = false;
+        foreach (byte b in mask.GetAddressBytes())
+        {
+            for (int bit = 7; bit >= 0; bit--)
+            {
+                bool set = (b & (1 << bit)) != 0;
+                if (set && seenZero)
+                {
+                    return false; // not a contiguous mask
+                }
+
+                if (set)
+                {
+                    prefixLength++;
+                }
+                else
+                {
+                    seenZero = true;
+                }
+            }
+        }
+
+        return true;
+    }
 
     public static bool ToComEnabled(bool enabled)
         => enabled switch

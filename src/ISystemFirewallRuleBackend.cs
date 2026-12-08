@@ -45,7 +45,8 @@ public sealed record SystemFirewallRuleDefinition(
     SystemFirewallRuleProtocol Protocol,
     string RemotePorts,
     string LocalPorts,
-    bool Enabled);
+    bool Enabled,
+    string RemoteAddresses = "*");
 
 public sealed class SystemFirewallRuleOperationResult
 {

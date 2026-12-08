@@ -163,6 +163,12 @@ namespace MinimalFirewall
             _eventListenerService.StartupFailed += OnEventListenerStartupFailed;
 
             _actionsService = new FirewallActionsService(_activityLogger, _eventListenerService, _firewallSentryService, _whitelistService, _wildcardRuleService, _dataService);
+            if (WslDetection.TryResolveInitialValue(_appSettings.EnableWslSupport, WslDetection.HasRegisteredDistributions, out bool wslSupport))
+            {
+                _appSettings.EnableWslSupport = wslSupport;
+                _activityLogger.LogDebug($"[Startup] WSL2/Hyper-V support for Lockdown set to {wslSupport} (first run of this version).");
+            }
+            _actionsService.WslSupportEnabled = _appSettings.EnableWslSupport == true;
             _eventListenerService.ActionsService = _actionsService;
 
             _backgroundTaskService = new BackgroundFirewallTaskService(_actionsService, _activityLogger, _wildcardRuleService, _dataService);
