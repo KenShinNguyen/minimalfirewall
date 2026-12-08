@@ -67,8 +67,8 @@ namespace MinimalFirewall
         /// <summary>Reads Windows' own network status for the Lockdown check.</summary>
         public INetworkConnectivityReader ConnectivityReader { get; set; } = new WindowsNetworkConnectivityReader();
 
-        /// <summary>How long the Lockdown check waits for Windows to re-evaluate connectivity.</summary>
-        public TimeSpan LockdownHealthDelay { get; set; } = TimeSpan.FromSeconds(20);
+        /// <summary>Waits between the Lockdown check's readings (Windows re-evaluates connectivity slowly).</summary>
+        public IReadOnlyList<TimeSpan> LockdownHealthSchedule { get; set; } = LockdownHealthCheck.DefaultSchedule;
 
         private CancellationTokenSource? _lockdownHealthCts;
 
@@ -633,9 +633,10 @@ namespace MinimalFirewall
                     before,
                     _actionsService.FindInactiveLockdownRules,
                     ConnectivityReader,
-                    LockdownHealthDelay,
+                    LockdownHealthSchedule,
                     () => IsLockedDown,
-                    token).ConfigureAwait(false);
+                    token,
+                    _actionsService.CountUnverifiableLockdownRules).ConfigureAwait(false);
 
                 if (report != null)
                 {

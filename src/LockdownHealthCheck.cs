@@ -76,10 +76,23 @@ namespace MinimalFirewall
         }
     }
 
+    public enum LockdownHealthStatus
+    {
+        /// <summary>Every rule could be read and is live, and Windows' network status is known and fine.</summary>
+        Healthy,
+
+        /// <summary>A rule is missing or changed, or Internet access was lost.</summary>
+        Unhealthy,
+
+        /// <summary>Nothing wrong was found, but something could not be checked.</summary>
+        Indeterminate,
+    }
+
     public sealed record LockdownHealthReport(
         IReadOnlyList<string> InactiveRules,
         NetworkConnectivity Before,
-        NetworkConnectivity After)
+        NetworkConnectivity After,
+        int UnverifiedRules = 0)
     {
         /// <summary>Internet access was there before Lockdown and is gone afterwards.</summary>
         public bool LostInternet =>
@@ -88,13 +101,22 @@ namespace MinimalFirewall
 
         public bool HasProblem => InactiveRules.Count > 0 || LostInternet;
 
+        /// <summary>
+        /// "No problem found" is only Healthy when everything could be checked: an unreadable rule
+        /// or an unknown network status leaves the result Indeterminate.
+        /// </summary>
+        public LockdownHealthStatus Status =>
+            HasProblem ? LockdownHealthStatus.Unhealthy
+            : UnverifiedRules > 0 || After == NetworkConnectivity.Unknown ? LockdownHealthStatus.Indeterminate
+            : LockdownHealthStatus.Healthy;
+
         public string Describe()
         {
             var lines = new List<string>();
             if (InactiveRules.Count > 0)
             {
                 lines.Add("These Minimal Firewall system rules are missing or not active:");
-                lines.AddRange(InactiveRules.Select(name => "  • " + name));
+                lines.AddRange(InactiveRules.Select(name => "  \u2022 " + name));
             }
 
             if (LostInternet)
@@ -104,6 +126,16 @@ namespace MinimalFirewall
                     : "Windows reported Internet access before Lockdown and only local network access afterwards.");
             }
 
+            if (UnverifiedRules > 0)
+            {
+                lines.Add($"{UnverifiedRules} system rule(s) could not be read.");
+            }
+
+            if (After == NetworkConnectivity.Unknown)
+            {
+                lines.Add("Windows' network status could not be read.");
+            }
+
             return string.Join("\n", lines);
         }
     }
@@ -111,45 +143,79 @@ namespace MinimalFirewall
     /// <summary>
     /// Runs after Lockdown is turned on (and at startup while it is on): checks that the system
     /// rules Windows needs are really active and that Windows did not lose Internet access.
-    /// It only reports; the user decides whether to turn Lockdown off.
+    /// Windows updates its connectivity state on its own schedule, so the check repeats a few
+    /// times. It only reports; the user decides whether to turn Lockdown off.
     /// </summary>
     public static class LockdownHealthCheck
     {
-        public static async Task<LockdownHealthReport?> RunAsync(
+        /// <summary>Waits before each reading: about 10 s, 40 s and 100 s after Lockdown turned on.</summary>
+        public static readonly IReadOnlyList<TimeSpan> DefaultSchedule =
+            [TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60)];
+
+        public static Task<LockdownHealthReport?> RunAsync(
             NetworkConnectivity before,
             Func<IReadOnlyList<string>> findInactiveRules,
             INetworkConnectivityReader connectivityReader,
             TimeSpan delay,
             Func<bool> isStillLockedDown,
             CancellationToken token = default)
+            => RunAsync(before, findInactiveRules, connectivityReader, [delay], isStillLockedDown, token);
+
+        /// <summary>
+        /// Reads the state after each wait in <paramref name="schedule"/>. Returns the first
+        /// Unhealthy report, or null when none was found (the final state is logged: Healthy or
+        /// Indeterminate, never "passed" for something that could not be checked).
+        /// </summary>
+        public static async Task<LockdownHealthReport?> RunAsync(
+            NetworkConnectivity before,
+            Func<IReadOnlyList<string>> findInactiveRules,
+            INetworkConnectivityReader connectivityReader,
+            IReadOnlyList<TimeSpan> schedule,
+            Func<bool> isStillLockedDown,
+            CancellationToken token = default,
+            Func<int>? countUnverifiedRules = null)
         {
             ArgumentNullException.ThrowIfNull(findInactiveRules);
             ArgumentNullException.ThrowIfNull(connectivityReader);
+            ArgumentNullException.ThrowIfNull(schedule);
             ArgumentNullException.ThrowIfNull(isStillLockedDown);
 
-            // Windows updates its connectivity state on its own schedule; give it time to notice.
-            if (delay > TimeSpan.Zero)
+            LockdownHealthReport? last = null;
+            IReadOnlyList<TimeSpan> waits = schedule.Count > 0 ? schedule : new[] { TimeSpan.Zero };
+            foreach (var delay in waits)
             {
-                await Task.Delay(delay, token).ConfigureAwait(false);
+                if (delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(delay, token).ConfigureAwait(false);
+                }
+
+                if (token.IsCancellationRequested || !isStillLockedDown())
+                {
+                    return null;
+                }
+
+                last = new LockdownHealthReport(
+                    findInactiveRules(),
+                    before,
+                    connectivityReader.Read(),
+                    countUnverifiedRules?.Invoke() ?? 0);
+
+                if (last.Status == LockdownHealthStatus.Unhealthy)
+                {
+                    AppLog.Current.Warning("LockdownHealthCheck", "Unhealthy: " + last.Describe().Replace('\n', ' '));
+                    return last;
+                }
             }
 
-            if (token.IsCancellationRequested || !isStillLockedDown())
+            if (last?.Status == LockdownHealthStatus.Healthy)
             {
-                return null;
+                AppLog.Current.Info("LockdownHealthCheck", $"Healthy (network before: {last.Before}, after: {last.After}).");
+            }
+            else if (last != null)
+            {
+                AppLog.Current.Warning("LockdownHealthCheck", "Indeterminate: " + last.Describe().Replace('\n', ' '));
             }
 
-            var report = new LockdownHealthReport(
-                findInactiveRules(),
-                before,
-                connectivityReader.Read());
-
-            if (report.HasProblem)
-            {
-                AppLog.Current.Warning("LockdownHealthCheck", report.Describe().Replace('\n', ' '));
-                return report;
-            }
-
-            AppLog.Current.Info("LockdownHealthCheck", $"Lockdown check passed (network before: {report.Before}, after: {report.After}).");
             return null;
         }
     }
