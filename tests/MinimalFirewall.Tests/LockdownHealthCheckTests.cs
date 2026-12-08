@@ -113,12 +113,65 @@ public sealed class LockdownHealthCheckTests
 
         service.EnsureLockdownPrerequisitesOnStartup();
         Assert.Empty(service.FindInactiveLockdownRules());
+        Assert.Equal(0, service.CountUnverifiableLockdownRules());
 
         backend.Live.Remove("Minimal Firewall System - DHCP Client");
         backend.Live.Remove(FirewallActionsService.SmbInternetBlockRuleName);
 
         // The SMB rule blocks traffic; its absence cannot take Windows offline.
         Assert.Equal(new[] { "Minimal Firewall System - DHCP Client" }, service.FindInactiveLockdownRules());
+    }
+
+    [Theory]
+    [InlineData(NetworkConnectivity.Internet, NetworkConnectivity.Internet, 0, LockdownHealthStatus.Healthy)]
+    [InlineData(NetworkConnectivity.Unknown, NetworkConnectivity.LocalOnly, 0, LockdownHealthStatus.Healthy)]
+    [InlineData(NetworkConnectivity.Internet, NetworkConnectivity.Unknown, 0, LockdownHealthStatus.Indeterminate)]
+    [InlineData(NetworkConnectivity.Internet, NetworkConnectivity.Internet, 2, LockdownHealthStatus.Indeterminate)]
+    [InlineData(NetworkConnectivity.Internet, NetworkConnectivity.None, 2, LockdownHealthStatus.Unhealthy)]
+    public void Status_SeparatesHealthyFromCouldNotCheck(NetworkConnectivity before, NetworkConnectivity after, int unverified, LockdownHealthStatus expected)
+    {
+        Assert.Equal(expected, new LockdownHealthReport([], before, after, unverified).Status);
+    }
+
+    [Fact]
+    public async Task RunAsync_KeepsCheckingUntilWindowsNoticesTheLoss()
+    {
+        // Windows reports the change late: the first reading still says Internet.
+        var reader = new SequenceReader(NetworkConnectivity.Internet, NetworkConnectivity.LocalOnly, NetworkConnectivity.LocalOnly);
+
+        var report = await LockdownHealthCheck.RunAsync(
+            NetworkConnectivity.Internet,
+            () => [],
+            reader,
+            new[] { TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero },
+            () => true,
+            TestContext.Current.CancellationToken);
+
+        Assert.NotNull(report);
+        Assert.True(report!.LostInternet);
+        Assert.Equal(2, reader.Reads);
+    }
+
+    [Fact]
+    public async Task RunAsync_UnknownNetworkStatus_IsNotReportedAsAProblem()
+    {
+        var report = await LockdownHealthCheck.RunAsync(
+            NetworkConnectivity.Internet,
+            () => [],
+            new FixedReader(NetworkConnectivity.Unknown),
+            new[] { TimeSpan.Zero, TimeSpan.Zero },
+            () => true,
+            TestContext.Current.CancellationToken,
+            () => 1);
+
+        Assert.Null(report);
+    }
+
+    private sealed class SequenceReader(params NetworkConnectivity[] values) : INetworkConnectivityReader
+    {
+        public int Reads { get; private set; }
+
+        public NetworkConnectivity Read() => values[Math.Min(Reads++, values.Length - 1)];
     }
 
     private sealed class FixedReader(NetworkConnectivity value) : INetworkConnectivityReader

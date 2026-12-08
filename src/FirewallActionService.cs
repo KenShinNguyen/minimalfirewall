@@ -777,6 +777,12 @@ namespace MinimalFirewall
             return inactive;
         }
 
+        /// <summary>Lockdown allow rules whose live state could not be read.</summary>
+        public int CountUnverifiableLockdownRules() =>
+            _ensuredSystemRules.Values.Count(definition =>
+                definition.Action == SystemFirewallRuleAction.Allow &&
+                _systemRuleBackend.GetRuleState(definition) == SystemFirewallRuleState.Unknown);
+
         // Consolidated helper for System Rules (Crypto/DHCP)
         protected bool ManageSystemRule(
             string ruleName,
