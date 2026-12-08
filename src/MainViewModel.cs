@@ -629,13 +629,8 @@ namespace MinimalFirewall
             {
                 bool isFresh = change.Name != null && !knownState.Contains(change.Name);
 
-                // Helper to identify Microsoft/OS rules 
-                bool isWindowsRule = (change.Grouping?.StartsWith('@') == true) ||
-                                     (change.Name?.StartsWith('@') == true) ||
-                                     (change.Name?.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase) == true) ||
-                                     string.Equals(change.ApplicationName, "System", StringComparison.OrdinalIgnoreCase) ||
-                                     (change.Publisher?.Contains("Microsoft", StringComparison.OrdinalIgnoreCase) == true) ||
-                                     (change.ApplicationName?.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows), StringComparison.OrdinalIgnoreCase) == true);
+                // Windows' own rules are kept; anything else new is held for review.
+                bool isWindowsRule = WindowsRuleClassifier.IsWindowsRule(change);
 
                 if (change.Type == ChangeType.New && isFresh && !isFirstInitialization)
                 {
