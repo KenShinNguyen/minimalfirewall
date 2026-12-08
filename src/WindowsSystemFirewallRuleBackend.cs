@@ -345,7 +345,7 @@ internal static class SystemFirewallRuleMapper
         return result;
     }
 
-    private static string NormalizeAddressToken(string token)
+    internal static string NormalizeAddressToken(string token)
     {
         int dash = token.IndexOf('-');
         if (dash > 0 &&

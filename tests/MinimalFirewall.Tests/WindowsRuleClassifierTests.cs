@@ -14,10 +14,48 @@ public sealed class WindowsRuleClassifierTests
     private static bool IsProtected(string path) =>
         !path.StartsWith(Path.Combine(Windows, "Temp"), StringComparison.OrdinalIgnoreCase);
 
-    [Fact]
-    public void KernelRules_AreWindowsRules()
+    [Theory]
+    [InlineData("Block", "*")]
+    [InlineData("Allow", "LocalSubnet")]
+    [InlineData("Allow", "192.168.1.0/24,fe80::/64")]
+    [InlineData("Allow", "DefaultGateway,DHCP")]
+    public void NarrowKernelRules_AreWindowsRules(string action, string remote)
     {
-        Assert.True(WindowsRuleClassifier.IsWindowsRule("Core Networking", "", "System", "", IsProtected));
+        Assert.True(WindowsRuleClassifier.IsWindowsRule("Kernel rule", "", "System", "", IsProtected, action, remote));
+    }
+
+    [Theory]
+    [InlineData("*")]
+    [InlineData("")]
+    [InlineData("LocalSubnet,8.8.8.8")]
+    [InlineData("10.0.0.0-11.0.0.0")]
+    [InlineData("0.0.0.0/0")]
+    public void BroadKernelAllowRules_WithoutBuiltInLabel_AreNotWindowsRules(string remote)
+    {
+        // "Allow System to anywhere" is what an installer would add to slip past Lockdown.
+        Assert.False(WindowsRuleClassifier.IsWindowsRule("Kernel helper", "Vendor", "System", "", IsProtected, "Allow", remote));
+    }
+
+    [Fact]
+    public void BroadKernelAllowRule_WithBuiltInLabel_IsWindowsRule()
+    {
+        Assert.True(WindowsRuleClassifier.IsWindowsRule("@FirewallAPI.dll,-28502", "@FirewallAPI.dll,-28502", "System", "", IsProtected, "Allow", "*"));
+    }
+
+    [Theory]
+    [InlineData("LocalSubnet", true)]
+    [InlineData("10.1.2.3", true)]
+    [InlineData("172.16.0.0-172.31.255.255", true)]
+    [InlineData("100.64.0.0/10", true)]
+    [InlineData("224.0.0.251", true)]
+    [InlineData("ff02::1", true)]
+    [InlineData("8.8.8.8", false)]
+    [InlineData("172.16.0.0/11", false)]
+    [InlineData("*", false)]
+    [InlineData("Internet", false)]
+    public void IsLocalOnlyScope_RecognisesLocalAddresses(string remote, bool expected)
+    {
+        Assert.Equal(expected, WindowsRuleClassifier.IsLocalOnlyScope(remote));
     }
 
     [Fact]
