@@ -14,26 +14,30 @@ permissions:
   contents: read
 
 jobs:
+  # Builds, tests and attests the exe. No write access to the repository: a compromised build
+  # step cannot change releases, tags or code.
   publish:
     name: Publish win-x64 exe
     runs-on: windows-latest
     permissions:
-      contents: write
+      contents: read
+      id-token: write      # build provenance (Sigstore)
+      attestations: write  # build provenance
     env:
       PUBLISH_DIR: ${{ github.workspace }}\publish
       ASSET_NAME: Minimal.Firewall.exe
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
 
       # The NetFwTypeLib COM reference needs the .NET Framework MSBuild.
       - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v3
+        uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
 
       # A tag must match the version baked into the exe, so a release never
       # ships a binary that reports a different version than its tag.
@@ -80,16 +84,40 @@ jobs:
           Get-ChildItem dist | Format-Table Name, Length
           Write-Host "SHA-256: $hash"
 
+      # Lets anyone check where the exe came from: gh attestation verify Minimal.Firewall.exe -R KenShinNguyen/minimalfirewall
+      - name: Attest build provenance
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: dist/${{ env.ASSET_NAME }}
+
       - name: Upload exe artifact
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: minimal-firewall-${{ github.run_number }}
           path: dist/*
           if-no-files-found: error
           retention-days: 14
 
+  # Only this job can write to the repository, and it runs no build tools: it attaches the
+  # already-built, already-attested files to the release.
+  release:
+    name: Attach exe to the GitHub release
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      ASSET_NAME: Minimal.Firewall.exe
+    steps:
+      - name: Download exe artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: minimal-firewall-${{ github.run_number }}
+          path: dist
+
       - name: Create GitHub release
-        if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

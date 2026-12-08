@@ -4,6 +4,9 @@ on:
   release:
     types: [published] 
 
+permissions:
+  contents: read
+
 jobs:
   update:
     # This workflow targets the upstream WinGet package. Never run it from a fork.
@@ -12,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Update Package
-        uses: michidk/winget-updater@v1
+        uses: michidk/winget-updater@d2e9ce38251edda66e37724af400506240502d35 # v1
         with:
           komac-token: ${{ secrets.KOMAC_TOKEN }}
           identifier: "Deminimis.MinimalFirewall"
