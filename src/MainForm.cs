@@ -114,6 +114,7 @@ namespace MinimalFirewall
             _mainViewModel.PendingConnections.CollectionChanged += PendingConnections_CollectionChanged;
             _mainViewModel.PopupRequired += OnPopupRequired;
             _mainViewModel.RulePopupRequired += OnRulePopupRequired;
+            _mainViewModel.LockdownHealthProblem += OnLockdownHealthProblem;
             _mainViewModel.DashboardActionProcessed += OnDashboardActionProcessed;
             _mainViewModel.SystemChangesUpdated += OnSystemChangesUpdated;
 
@@ -270,6 +271,8 @@ namespace MinimalFirewall
             if (MainViewModel.IsLockedDown)
             {
                 _actionsService.EnsureLockdownPrerequisitesOnStartup();
+                // No "before" network state at startup: only the rules themselves are checked.
+                _mainViewModel.StartLockdownHealthCheck(NetworkConnectivity.Unknown);
                 _eventListenerService.EnableAuditing();
                 _eventListenerService.Start();
 
@@ -1004,6 +1007,41 @@ namespace MinimalFirewall
             await RefreshRulesListAsync();
         }
 
+        private bool _lockdownHealthPromptOpen;
+
+        private void OnLockdownHealthProblem(LockdownHealthReport report)
+        {
+            if (_lockdownHealthPromptOpen || IsDisposed || _isWindowsShuttingDown || !MainViewModel.IsLockedDown)
+            {
+                return;
+            }
+
+            _lockdownHealthPromptOpen = true;
+            try
+            {
+                _activityLogger.LogChange("Lockdown check", report.Describe().Replace('\n', ' '));
+                var answer = Messenger.MessageBox(
+                    "Lockdown Mode is on, but the check afterwards found a problem:\n\n" +
+                    report.Describe() + "\n\n" +
+                    "Programs may have no network access. Turn Lockdown off now?\n\n" +
+                    "Yes: turn Lockdown off.\nNo: keep Lockdown on (you can turn it off from the tray or the Lockdown button).",
+                    "Lockdown check",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+
+                if (answer == DialogResult.Yes && MainViewModel.IsLockedDown)
+                {
+                    _mainViewModel.ToggleLockdownMode();
+                    UpdateTrayStatus();
+                    DismissAllPopups();
+                }
+            }
+            finally
+            {
+                _lockdownHealthPromptOpen = false;
+            }
+        }
+
         private void ExitApplication(object? sender, EventArgs e)
         {
             Application.Exit();
@@ -1149,6 +1187,7 @@ namespace MinimalFirewall
                 _mainViewModel.PendingConnections.CollectionChanged -= PendingConnections_CollectionChanged;
                 _mainViewModel.PopupRequired -= OnPopupRequired;
                 _mainViewModel.RulePopupRequired -= OnRulePopupRequired;
+                _mainViewModel.LockdownHealthProblem -= OnLockdownHealthProblem;
                 _backgroundTaskService.QueueCountChanged -= OnQueueCountChanged;
                 _backgroundTaskService.WildcardRulesChanged -= OnWildcardRulesChanged;
                 Application.Exit();

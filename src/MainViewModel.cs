@@ -61,6 +61,17 @@ namespace MinimalFirewall
         public event Action<PendingConnectionViewModel>? DashboardActionProcessed;
         public event Action<string>? StatusTextChanged;
 
+        /// <summary>Raised on the UI thread when the Lockdown check finds a problem.</summary>
+        public event Action<LockdownHealthReport>? LockdownHealthProblem;
+
+        /// <summary>Reads Windows' own network status for the Lockdown check.</summary>
+        public INetworkConnectivityReader ConnectivityReader { get; set; } = new WindowsNetworkConnectivityReader();
+
+        /// <summary>How long the Lockdown check waits for Windows to re-evaluate connectivity.</summary>
+        public TimeSpan LockdownHealthDelay { get; set; } = TimeSpan.FromSeconds(20);
+
+        private CancellationTokenSource? _lockdownHealthCts;
+
         public MainViewModel(
             IFirewallRuleUpdateBackend ruleUpdateBackend,
             WildcardRuleService wildcardRuleService,
@@ -570,6 +581,9 @@ namespace MinimalFirewall
 
         public bool ToggleLockdownMode()
         {
+            // Windows' network status before the change, to notice Lockdown cutting Internet off.
+            NetworkConnectivity before = IsLockedDown ? NetworkConnectivity.Unknown : ReadConnectivitySafely();
+
             if (!_actionsService.ToggleLockdown())
             {
                 return false;
@@ -579,6 +593,7 @@ namespace MinimalFirewall
             {
                 _eventListenerService.EnableAuditing();
                 _eventListenerService.Start();
+                StartLockdownHealthCheck(before);
             }
             else
             {
@@ -596,6 +611,67 @@ namespace MinimalFirewall
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Checks in the background that the Lockdown system rules are live and that Windows did
+        /// not lose Internet access; raises <see cref="LockdownHealthProblem"/> if either fails.
+        /// Pass <see cref="NetworkConnectivity.Unknown"/> to check the rules only (e.g. at startup).
+        /// </summary>
+        public void StartLockdownHealthCheck(NetworkConnectivity before)
+        {
+            var cts = new CancellationTokenSource();
+            Interlocked.Exchange(ref _lockdownHealthCts, cts)?.Cancel();
+            _ = RunLockdownHealthCheckAsync(before, cts.Token);
+        }
+
+        internal async Task<LockdownHealthReport?> RunLockdownHealthCheckAsync(NetworkConnectivity before, CancellationToken token)
+        {
+            try
+            {
+                var report = await LockdownHealthCheck.RunAsync(
+                    before,
+                    _actionsService.FindInactiveLockdownRules,
+                    ConnectivityReader,
+                    LockdownHealthDelay,
+                    () => IsLockedDown,
+                    token).ConfigureAwait(false);
+
+                if (report != null)
+                {
+                    if (_uiContext != null)
+                    {
+                        _uiContext.Post(_ => LockdownHealthProblem?.Invoke(report), null);
+                    }
+                    else
+                    {
+                        LockdownHealthProblem?.Invoke(report);
+                    }
+                }
+
+                return report;
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+            {
+                _activityLogger.LogException("LockdownHealthCheck", ex);
+                return null;
+            }
+        }
+
+        private NetworkConnectivity ReadConnectivitySafely()
+        {
+            try
+            {
+                return ConnectivityReader.Read();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+            {
+                return NetworkConnectivity.Unknown;
+            }
         }
 
         public void ProcessTemporaryDashboardAction(PendingConnectionViewModel pending, string decision, TimeSpan duration)
