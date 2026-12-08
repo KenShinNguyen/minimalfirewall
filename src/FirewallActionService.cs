@@ -1556,7 +1556,7 @@ namespace MinimalFirewall
             else
             {
                 // Added "MFW - " prefix 
-                string ruleName = $"MFW - Temp Allow - {baseName} - {direction} - {guid}";
+                string ruleName = $"MFW - Temp Allow - {baseName} - {direction} - {Guid.NewGuid()}";
                 CreateApplicationRule(ruleName, appPath, parsedDirection, parsedAction, ProtocolTypes.Any.Value, description);
 
                 TrackTemporaryRuleOrRollBack(ruleName, expiry, duration);
