@@ -693,6 +693,33 @@ namespace MinimalFirewall
 
 
 
+        // System rules this session put in place, so the Lockdown check can confirm they are live.
+        private readonly ConcurrentDictionary<string, SystemFirewallRuleDefinition> _ensuredSystemRules = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Names of the Lockdown system rules that are missing, disabled or changed in the live
+        /// firewall. Rules whose state cannot be read are not reported.
+        /// </summary>
+        public IReadOnlyList<string> FindInactiveLockdownRules()
+        {
+            var inactive = new List<string>();
+            foreach (var definition in _ensuredSystemRules.Values.OrderBy(rule => rule.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                if (definition.Action != SystemFirewallRuleAction.Allow)
+                {
+                    continue; // only allow rules keep Windows online
+                }
+
+                var state = _systemRuleBackend.GetRuleState(definition);
+                if (state is SystemFirewallRuleState.Missing or SystemFirewallRuleState.Mismatched)
+                {
+                    inactive.Add(definition.Name);
+                }
+            }
+
+            return inactive;
+        }
+
         // Consolidated helper for System Rules (Crypto/DHCP)
         protected bool ManageSystemRule(
             string ruleName,
@@ -723,6 +750,18 @@ namespace MinimalFirewall
             var result = enable
                 ? _systemRuleBackend.EnsureRule(definition)
                 : _systemRuleBackend.RemoveRule(ruleName);
+
+            if (result.Succeeded)
+            {
+                if (enable)
+                {
+                    _ensuredSystemRules[ruleName] = definition;
+                }
+                else
+                {
+                    _ensuredSystemRules.TryRemove(ruleName, out _);
+                }
+            }
 
             if (!result.Succeeded)
             {
