@@ -19,6 +19,9 @@ namespace MinimalFirewall
     {
         /// <summary>Returns null when the path does not exist or its security cannot be read.</summary>
         PathSecurityInfo? Read(string path);
+
+        /// <summary>Whether something exists at the path, to tell "missing" from "unreadable".</summary>
+        bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
     }
 
     internal sealed class WindowsPathSecurityReader : IPathSecurityReader
@@ -175,7 +178,13 @@ namespace MinimalFirewall
                 var info = reader.Read(file);
                 if (info == null)
                 {
-                    continue; // not there (yet)
+                    if (reader.Exists(file))
+                    {
+                        // There, but its permissions cannot be read: never call that protected.
+                        return LocationSecurityResult.Insecure($"The permissions of {file} could not be read.");
+                    }
+
+                    continue; // not there yet; it will inherit the folder's permissions
                 }
 
                 string? problem = FindWriter(info, FileWriteRights, file, "can modify or replace");
@@ -187,6 +196,10 @@ namespace MinimalFirewall
 
             return LocationSecurityResult.Secure;
         }
+
+        /// <summary>Checks a folder and every folder above it.</summary>
+        public static LocationSecurityResult CheckDirectory(string directory, IPathSecurityReader? reader = null)
+            => CheckDataDirectory(directory, [], reader);
 
         private static LocationSecurityResult CheckFolderChain(string folder, IPathSecurityReader reader)
         {

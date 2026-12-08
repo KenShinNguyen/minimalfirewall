@@ -403,10 +403,33 @@ namespace MinimalFirewall
                 _appSettings.Save();
             }
 
+            // Entries that auto-allow programs only move into the protected folder after the user
+            // has seen them: while they lived in an unprotected folder, any program could add one.
+            string configRoot = ConfigPathManager.GetActiveRootDirectory();
+            bool carryOverAutoAllow = true;
+            if (!SecureLocationInspector.CheckDataDirectory(configRoot, ConfigPathManager.TrustFileNames).IsSecure)
+            {
+                var entries = SecureInstallService.DescribeTrustEntries(configRoot);
+                if (entries.Count > 0)
+                {
+                    const int shown = 15;
+                    string list = string.Join("\n", entries.Take(shown).Select(line => "  \u2022 " + line)) +
+                                  (entries.Count > shown ? $"\n  \u2026 and {entries.Count - shown} more" : string.Empty);
+                    carryOverAutoAllow = Messenger.MessageBox(
+                        "These entries let programs through without asking. They were stored where other programs " +
+                        "could change them, so check that you added each one yourself:\n\n" + list + "\n\n" +
+                        "Yes: carry them over to the installed copy.\nNo: leave them behind and add the ones you need again.",
+                        "Install to Program Files",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning) == DialogResult.Yes;
+                }
+            }
+
             var result = SecureInstallService.Install(
                 currentExe,
-                ConfigPathManager.GetActiveRootDirectory(),
-                startWithWindows);
+                configRoot,
+                startWithWindows,
+                carryOverAutoAllow);
             _activityLogger.LogChange("Install to Program Files", result.Succeeded ? $"Installed to {result.InstalledExePath}" : result.Message);
 
             if (!result.Succeeded || result.InstalledExePath == null)
@@ -691,6 +714,18 @@ namespace MinimalFirewall
             bool enabled = wslSupportCheck.Checked;
             if (_appSettings.EnableWslSupport == enabled && _actionsService.WslSupportEnabled == enabled)
             {
+                return;
+            }
+
+            if (enabled && Messenger.MessageBox(
+                    "WSL2 and Hyper-V reach the Internet through the Windows kernel. Turning this on lets the kernel " +
+                    "(the \"System\" process) connect to any address while Lockdown is on, not only the local network.\n\n" +
+                    "SMB to the Internet stays blocked either way.\n\nTurn it on?",
+                    "WSL2/Hyper-V support",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning) != DialogResult.Yes)
+            {
+                wslSupportCheck.Checked = false; // re-enters with enabled == false and stored false: no change
                 return;
             }
 
