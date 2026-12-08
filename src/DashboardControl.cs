@@ -277,11 +277,17 @@ namespace MinimalFirewall
             {
                 if (allowButtonColumn != null && e.ColumnIndex == allowButtonColumn.Index)
                 {
-                    _viewModel.ProcessDashboardAction(pending, "Allow");
+                    if (ServicePickerDialog.ConfirmServices(FindForm(), pending, "allow"))
+                    {
+                        _viewModel.ProcessDashboardAction(pending, "Allow");
+                    }
                 }
                 else if (blockButtonColumn != null && e.ColumnIndex == blockButtonColumn.Index)
                 {
-                    _viewModel.ProcessDashboardAction(pending, "Block");
+                    if (ServicePickerDialog.ConfirmServices(FindForm(), pending, "block"))
+                    {
+                        _viewModel.ProcessDashboardAction(pending, "Block");
+                    }
                 }
                 else if (ignoreButtonColumn != null && e.ColumnIndex == ignoreButtonColumn.Index)
                 {
@@ -421,6 +427,12 @@ namespace MinimalFirewall
         {
             if (GetSelectedPendingConnection() is { } pending)
             {
+                bool needsChoice = action != "Ignore";
+                if (needsChoice && !ServicePickerDialog.ConfirmServices(FindForm(), pending, action.ToLowerInvariant()))
+                {
+                    return;
+                }
+
                 _viewModel.ProcessDashboardAction(pending, action, trustPublisher);
             }
         }
@@ -439,7 +451,8 @@ namespace MinimalFirewall
         {
             if (GetSelectedPendingConnection() is { } pending &&
                 sender is ToolStripMenuItem menuItem &&
-                int.TryParse(menuItem.Tag?.ToString(), out int minutes))
+                int.TryParse(menuItem.Tag?.ToString(), out int minutes) &&
+                ServicePickerDialog.ConfirmServices(FindForm(), pending, "allow temporarily"))
             {
                 _viewModel.ProcessTemporaryDashboardAction(pending, "TemporaryAllow", TimeSpan.FromMinutes(minutes));
             }
