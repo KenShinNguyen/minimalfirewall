@@ -9,6 +9,24 @@ permissions:
   contents: read
 
 jobs:
+  core-tests:
+    name: Cross-platform unit tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 10.0.x
+
+      # Plain C# logic that needs neither WinForms nor the Windows Firewall COM API.
+      # The same tests also run in the Windows job below.
+      - name: Unit tests
+        run: dotnet test tests/MinimalFirewall.CoreTests/MinimalFirewall.CoreTests.csproj --configuration Release --logger "console;verbosity=normal"
+
   build:
     name: Build and test (windows-latest)
     runs-on: windows-latest

@@ -634,6 +634,13 @@ namespace MinimalFirewall
         internal static string GetWindowsSystemExecutablePath(string executableName) =>
             CombineWindowsExecutablePath(Environment.SystemDirectory, executableName);
 
+        /// <summary>
+        /// Windows PowerShell 5.1. It is not in System32 itself but in
+        /// System32\WindowsPowerShell\v1.0, which the search path normally hides.
+        /// </summary>
+        internal static string GetWindowsPowerShellPath() =>
+            Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+
         internal static string GetWindowsDirectoryExecutablePath(string executableName) =>
             CombineWindowsExecutablePath(Environment.GetFolderPath(Environment.SpecialFolder.Windows), executableName);
 

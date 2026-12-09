@@ -166,18 +166,29 @@ Contributions are welcome! Please submit an issue, a discussion, or a pull reque
 
 _____
 
-#### Step 3: Install Dependencies
-* Once the project is open, right-click on the "Solution 'MinimalFirewall'" in the Solution Explorer and select "Restore NuGet Packages".
-  * If that doesn't work, go to Tools > NuGet Package Manager > Manage NuGet Packages for Solution.... Install the following two packages:
-    * Microsoft.Extensions.Caching.Memory
-    * System.Management
+#### Step 3: Restore NuGet packages
+* Right-click "Solution 'MinimalFirewall'" in Solution Explorer and select "Restore NuGet Packages". The package list lives in the project files; do not add packages by hand. (The app has its own `SlidingCache`, so `Microsoft.Extensions.Caching.Memory` is not needed.)
 
 #### Step 4: Check the COM Reference
 * In Solution Explorer, expand the MinimalFirewall project, then expand Dependencies > COM. You should see NetFwTypeLib. If it has a yellow warning icon, right-click it and select "Remove". Then, right-click on Dependencies and select Add COM Reference....In the list, find and check the box for "NetFwTypeLib". 
 
 #### Step 5: Build
-* Set configuration manager to x64, and build. 
+* Set configuration manager to x64, and build.
 
+#### Build and test from the command line (same as CI)
+The `NetFwTypeLib` COM reference needs the .NET Framework MSBuild, so build with `msbuild` from a Developer PowerShell for Visual Studio, then run the tests without rebuilding:
+
+```powershell
+msbuild src/MinimalFirewall.sln /t:Restore /p:Configuration=Release /p:Platform=x64
+msbuild src/MinimalFirewall.sln /t:Build /p:Configuration=Release /p:Platform=x64
+dotnet test tests/MinimalFirewall.Tests/MinimalFirewall.Tests.csproj --no-build --no-restore --configuration Release --property:Platform=x64
+```
+
+The tests that need no Windows APIs are also in a cross-platform project that runs with the .NET SDK alone, on Windows, Linux or macOS:
+
+```bash
+dotnet test tests/MinimalFirewall.CoreTests/MinimalFirewall.CoreTests.csproj
+```
 
 
 
