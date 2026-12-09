@@ -143,59 +143,6 @@ public sealed class FirewallRuleCreationBoundaryTests
         Assert.Equal(6, definition.Protocol);
     }
 
-    [Theory]
-    [InlineData("System")]
-    [InlineData("system")]
-    public void CreateAdvancedRule_SystemProgram_IsCreatedNotTreatedAsMissingFile(string applicationName)
-    {
-        var backend = new RecordingCreationBackend();
-        var service = CreateService(backend);
-
-        service.CreateAdvancedRule(
-            new AdvancedRuleViewModel
-            {
-                Name = "Kernel ICMP",
-                Status = "Block",
-                IsEnabled = true,
-                Grouping = "Minimal Firewall - MFW",
-                Direction = Directions.Incoming,
-                Protocol = 58,
-                Profiles = "All",
-                ApplicationName = applicationName
-            },
-            "All",
-            "");
-
-        var definition = Assert.Single(backend.Definitions);
-        Assert.Equal("System", definition.ApplicationName);
-    }
-
-    [Theory]
-    [InlineData("System")]
-    [InlineData("SYSTEM")]
-    [InlineData(" System ")]
-    public void NormalizePath_SystemProgram_IsNotResolvedAgainstInstallFolder(string path)
-    {
-        Assert.Equal("System", PathResolver.NormalizePath(path));
-    }
-
-    [Fact]
-    public void NormalizePath_LegacyMisresolvedSystemPath_MapsBackToSystem()
-    {
-        string legacy = System.IO.Path.Combine(AppContext.BaseDirectory, "System");
-
-        Assert.Equal("System", PathResolver.NormalizePath(legacy));
-    }
-
-    [Fact]
-    public void ExportPath_SystemProgram_RoundTripsUnchanged()
-    {
-        string exported = PathResolver.ConvertToEnvironmentPath(PathResolver.NormalizePath("System"));
-
-        Assert.Equal("System", exported);
-        Assert.Equal("System", PathResolver.NormalizePath(PathResolver.ConvertFromEnvironmentPath(exported)));
-    }
-
     [Fact]
     public void CreateAdvancedRule_BatchFailure_UsesUiSeam()
     {

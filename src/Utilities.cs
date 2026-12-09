@@ -314,12 +314,6 @@ namespace MinimalFirewall
                 return path;
             }
 
-            // Older exports stored "System" as "<install folder>\System"; map it back.
-            if (IsLegacyMisresolvedSystemPath(expandedPath))
-            {
-                return SystemProgramName;
-            }
-
             if (File.Exists(expandedPath))
             {
                 try
@@ -355,26 +349,6 @@ namespace MinimalFirewall
             {
                 AppLog.Report($"[WARN] NormalizePath failed to get full path: {ex.Message}");
                 return path;
-            }
-        }
-
-        private static bool IsLegacyMisresolvedSystemPath(string expandedPath)
-        {
-            try
-            {
-                if (!Path.IsPathRooted(expandedPath) ||
-                    !string.Equals(Path.GetFileName(expandedPath), SystemProgramName, StringComparison.OrdinalIgnoreCase) ||
-                    File.Exists(expandedPath))
-                {
-                    return false;
-                }
-
-                string misresolved = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, SystemProgramName));
-                return string.Equals(Path.GetFullPath(expandedPath), misresolved, StringComparison.OrdinalIgnoreCase);
-            }
-            catch (Exception)
-            {
-                return false;
             }
         }
 
