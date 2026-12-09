@@ -61,6 +61,7 @@ namespace MinimalFirewall
         private const string CryptoRuleName = "Minimal Firewall System - Certificate Checks";
         private const string DhcpRuleName = "Minimal Firewall System - DHCP Client";
         private const string NcsiRuleName = "Minimal Firewall System - Network Status (NCSI)";
+        internal const string SystemRulePrefix = "Minimal Firewall System - ";
         internal const string KernelRuleName = "Minimal Firewall System - Kernel/Hyper-V";
         internal const string WslRelayRuleName = "Minimal Firewall System - WSL Relay (ICS)";
         internal const string NtpRuleName = "Minimal Firewall System - Time Sync (W32Time)";
@@ -1410,6 +1411,17 @@ namespace MinimalFirewall
             }
 
             eventListenerService.ClearPendingNotification(pending.AppPath, pending.Direction);
+
+            // A shared svchost runs many services and Windows does not say which one connected.
+            // Rules are only created for the services the user picked.
+            bool createsRule = decision is "Allow" or LocalNetworkAllowDecision or "Block" or "TemporaryAllow";
+            if (createsRule && !string.IsNullOrEmpty(pending.ServiceName) &&
+                SharedServiceHost.ServicesForDecision(pending).Count == 0)
+            {
+                activityLogger.LogDebug($"[Warning] Not applying '{decision}' to all services of a shared svchost ({pending.ServiceName}); no services were chosen.");
+                return;
+            }
+
             switch (decision)
             {
                 case "Allow":
@@ -1420,8 +1432,7 @@ namespace MinimalFirewall
                     string remoteAddresses = RemoteAddressesForDecision(decision);
                     if (!string.IsNullOrEmpty(pending.ServiceName))
                     {
-                        var serviceNames = pending.ServiceName.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
-                        foreach (var serviceName in serviceNames)
+                        foreach (var serviceName in SharedServiceHost.ServicesForDecision(pending))
                         {
                             ApplyServiceRuleChange(serviceName, action, pending.AppPath, remoteAddresses);
                         }
@@ -1522,26 +1533,30 @@ namespace MinimalFirewall
             }
 
             string baseName = !string.IsNullOrEmpty(serviceName) ? serviceName.Split(',')[0].Trim() : Path.GetFileNameWithoutExtension(appPath);
-            string guid = Guid.NewGuid().ToString();
             string description = "Temporarily allowed by Minimal Firewall.";
             DateTime expiry = DateTime.UtcNow.Add(duration);
 
             if (!string.IsNullOrEmpty(serviceName))
             {
-                ProcessTcpAndUdpRules(parsedDirection, (dir, proto, suffix) =>
+                // One rule set per service: a firewall rule names a single service.
+                foreach (string service in SharedServiceHost.SplitServices(serviceName))
                 {
-                    string dirStr = dir == Directions.Incoming ? "In" : "Out";
-                    // Added "MFW - " prefix so the timer and rule manager track the exact firewall rule name
-                    string ruleName = $"MFW - Temp Allow - {baseName} - {dirStr} - {guid}{suffix}";
-                    CreateServiceRule(ruleName, serviceName, dir, parsedAction, proto, appPath);
-                    TrackTemporaryRuleOrRollBack(ruleName, expiry, duration);
-                });
-                activityLogger.LogChange("Temporary Rule Created", $"Allowed {baseName} (service) for {duration.TotalMinutes} minutes.");
+                    string guid = Guid.NewGuid().ToString();
+                    ProcessTcpAndUdpRules(parsedDirection, (dir, proto, suffix) =>
+                    {
+                        string dirStr = dir == Directions.Incoming ? "In" : "Out";
+                        // Added "MFW - " prefix so the timer and rule manager track the exact firewall rule name
+                        string ruleName = $"MFW - Temp Allow - {service} - {dirStr} - {guid}{suffix}";
+                        CreateServiceRule(ruleName, service, dir, parsedAction, proto, appPath);
+                        TrackTemporaryRuleOrRollBack(ruleName, expiry, duration);
+                    });
+                    activityLogger.LogChange("Temporary Rule Created", $"Allowed {service} (service) for {duration.TotalMinutes} minutes.");
+                }
             }
             else
             {
                 // Added "MFW - " prefix 
-                string ruleName = $"MFW - Temp Allow - {baseName} - {direction} - {guid}";
+                string ruleName = $"MFW - Temp Allow - {baseName} - {direction} - {Guid.NewGuid()}";
                 CreateApplicationRule(ruleName, appPath, parsedDirection, parsedAction, ProtocolTypes.Any.Value, description);
 
                 TrackTemporaryRuleOrRollBack(ruleName, expiry, duration);
@@ -1637,7 +1652,9 @@ namespace MinimalFirewall
             if (!string.IsNullOrWhiteSpace(vm.ApplicationName))
             {
                 vm.ApplicationName = PathResolver.NormalizePath(vm.ApplicationName);
-                if (!PathResolver.IsSystemProgram(vm.ApplicationName) && !File.Exists(vm.ApplicationName) && !vm.ApplicationName.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase) && !vm.ApplicationName.Contains("SystemApps", StringComparison.OrdinalIgnoreCase))
+                // The kernel ("System") is a program name, not a file: there is nothing to check on disk.
+                if (!PathResolver.IsKernelProgram(vm.ApplicationName) &&
+                    !File.Exists(vm.ApplicationName) && !vm.ApplicationName.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase) && !vm.ApplicationName.Contains("SystemApps", StringComparison.OrdinalIgnoreCase))
                 {
                     activityLogger.LogDebug($"[Validation] Aborted creating advanced rule due to non-existent path: {vm.ApplicationName}");
                     return;
@@ -2038,7 +2055,11 @@ namespace MinimalFirewall
 
                     string appPath = ApplicationName;
 
-                    if (!string.IsNullOrEmpty(appPath) && appPath != "*" && !appPath.StartsWith('@'))
+                    // The kernel ("System") is not a file, and Minimal Firewall's own system rules are
+                    // managed by Lockdown: neither can be orphaned.
+                    if (!string.IsNullOrEmpty(appPath) && appPath != "*" && !appPath.StartsWith('@') &&
+                        !PathResolver.IsKernelProgram(appPath) &&
+                        !Name.StartsWith(SystemRulePrefix, StringComparison.OrdinalIgnoreCase))
                     {
                         string expandedPath = Environment.ExpandEnvironmentVariables(appPath);
                         if (!File.Exists(expandedPath) && !expandedPath.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase) && !expandedPath.Contains("SystemApps", StringComparison.OrdinalIgnoreCase))

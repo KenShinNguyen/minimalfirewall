@@ -218,6 +218,11 @@ namespace MinimalFirewall
                 return absolutePath;
             }
 
+            if (IsKernelProgram(absolutePath))
+            {
+                return "System";
+            }
+
             foreach (var kvp in _envVarMap.OrderByDescending(x => x.Key.Length))
             {
                 if (absolutePath.StartsWith(kvp.Key, StringComparison.OrdinalIgnoreCase))
@@ -236,9 +241,23 @@ namespace MinimalFirewall
                 return environmentPath;
             }
 
+            if (IsKernelProgram(environmentPath))
+            {
+                return "System";
+            }
+
             try
             {
-                return Environment.ExpandEnvironmentVariables(TranslateLegacyTokens(environmentPath));
+                string expanded = Environment.ExpandEnvironmentVariables(TranslateLegacyTokens(environmentPath));
+
+                // Exports from 2.8.7 and earlier turned the kernel ("System") into
+                // "<exe folder>\System". No such file exists; restore the kernel name.
+                if (IsKernelProgram(Path.GetFileName(expanded)) && !File.Exists(expanded) && !Directory.Exists(expanded))
+                {
+                    return "System";
+                }
+
+                return expanded;
             }
             catch (Exception ex)
             {
@@ -265,11 +284,12 @@ namespace MinimalFirewall
                 .Replace("%Windows%", "%SystemRoot%", StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>Windows Firewall's program name for the kernel. It is not a file path.</summary>
-        public const string SystemProgramName = "System";
-
-        public static bool IsSystemProgram(string? path) =>
-            string.Equals(path?.Trim(), SystemProgramName, StringComparison.OrdinalIgnoreCase);
+        /// <summary>
+        /// Windows Firewall's name for the kernel (PID 4). It is not a file path and must never be
+        /// resolved against a folder: "System" next to the exe is a different, non-existent program.
+        /// </summary>
+        public static bool IsKernelProgram(string? path) =>
+            string.Equals(path?.Trim(), "System", StringComparison.OrdinalIgnoreCase);
 
         public static string NormalizePath(string path)
         {
@@ -278,11 +298,9 @@ namespace MinimalFirewall
                 return string.Empty;
             }
 
-            // "System" names the kernel; resolving it as a relative path would turn it
-            // into "<install folder>\System", a file that does not exist.
-            if (IsSystemProgram(path))
+            if (IsKernelProgram(path))
             {
-                return SystemProgramName;
+                return "System";
             }
 
             string expandedPath;

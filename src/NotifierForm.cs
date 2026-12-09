@@ -424,8 +424,17 @@ namespace MinimalFirewall
             Close();
         }
 
+        /// <summary>For a shared svchost, asks which services the decision is for; false = stay open.</summary>
+        private bool ConfirmServices(string decisionText) =>
+            PendingConnection == null || ServicePickerDialog.ConfirmServices(this, PendingConnection, decisionText);
+
         private void SetTemporaryAllow(TimeSpan duration)
         {
+            if (!ConfirmServices("allow temporarily"))
+            {
+                return;
+            }
+
             Result = NotifierResult.TemporaryAllow;
             TemporaryDuration = duration;
             DialogResult = DialogResult.OK;
@@ -448,6 +457,11 @@ namespace MinimalFirewall
 
         private void CloseWithAllow(NotifierResult result)
         {
+            if (!ConfirmServices(result == NotifierResult.AllowLocalNetwork ? "allow on the local network" : "allow"))
+            {
+                return;
+            }
+
             Result = result;
             // Trusting the publisher allows its apps everywhere, which would defeat a local-network-only rule.
             TrustPublisher = ShouldTrustPublisher(result, trustPublisherCheckBox.Visible && trustPublisherCheckBox.Checked);
@@ -460,6 +474,11 @@ namespace MinimalFirewall
 
         private void BlockButton_Click(object sender, EventArgs e)
         {
+            if (!ConfirmServices("block"))
+            {
+                return;
+            }
+
             Result = NotifierResult.Block;
             DialogResult = DialogResult.OK;
             Close();

@@ -193,6 +193,12 @@ public class PendingConnectionViewModel
     public string FileName => Path.GetFileName(AppPath);
     public string Direction { get; set; } = string.Empty;
     public string ServiceName { get; set; } = string.Empty;
+
+    /// <summary>
+    /// True once the user chose which services of a shared svchost.exe a decision is for.
+    /// Without it, rules are never created for a host that runs several services.
+    /// </summary>
+    public bool ServicesConfirmed { get; set; }
     public string Protocol { get; set; } = string.Empty;
 
     // Friendly name for the IANA protocol number reported by Event 5157.
