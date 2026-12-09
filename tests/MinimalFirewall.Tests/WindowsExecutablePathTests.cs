@@ -9,12 +9,13 @@ public sealed class WindowsExecutablePathTests
     [Fact]
     public void GetWindowsSystemExecutablePath_UsesTheSystemDirectory()
     {
-        string path = ProcessHelper.GetWindowsSystemExecutablePath("powershell.exe");
+        string path = ProcessHelper.GetWindowsSystemExecutablePath("cmd.exe");
 
         Assert.Equal(
-            Path.Combine(Environment.SystemDirectory, "powershell.exe"),
+            Path.Combine(Environment.SystemDirectory, "cmd.exe"),
             path);
         Assert.True(Path.IsPathFullyQualified(path));
+        Assert.True(File.Exists(path), $"'{path}' does not exist.");
     }
 
     [Fact]

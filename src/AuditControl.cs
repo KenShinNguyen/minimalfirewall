@@ -132,6 +132,25 @@ namespace MinimalFirewall
             }
         }
 
+        // Each filter pass takes a ticket; a pass that finishes after a newer one started
+        // is stale and must not overwrite the newer result.
+        private readonly LatestRequestGate _filterGate = new();
+
+        internal static List<FirewallRuleChange> FilterChanges(IReadOnlyList<FirewallRuleChange> changes, string? searchText)
+        {
+            if (string.IsNullOrWhiteSpace(searchText))
+            {
+                return [.. changes];
+            }
+
+            return [.. changes.Where(c =>
+                (c.Name != null && c.Name.Contains(searchText, StringComparison.OrdinalIgnoreCase)) ||
+                (c.Description != null && c.Description.Contains(searchText, StringComparison.OrdinalIgnoreCase)) ||
+                (c.ApplicationName != null && c.ApplicationName.Contains(searchText, StringComparison.OrdinalIgnoreCase)) ||
+                (c.Intervention != null && c.Intervention.Contains(searchText, StringComparison.OrdinalIgnoreCase)) ||
+                (c.Publisher != null && c.Publisher.Contains(searchText, StringComparison.OrdinalIgnoreCase)))];
+        }
+
         public async void ApplySearchFilter()
         {
             if (systemChangesDataGridView is null || _viewModel?.SystemChanges is null)
@@ -139,25 +158,15 @@ namespace MinimalFirewall
                 return;
             }
 
+            int ticket = _filterGate.Begin();
             string searchText = auditSearchTextBox.Text;
 
             try
             {
-                _bindingSource.RaiseListChangedEvents = false;
-
                 List<FirewallRuleChange> changesCopy = [.. _viewModel.SystemChanges];
+                List<FirewallRuleChange> filteredChanges = await Task.Run(() => FilterChanges(changesCopy, searchText));
 
-                var filteredChanges = await Task.Run(() =>
-                {
-                    return string.IsNullOrWhiteSpace(searchText) ? changesCopy : [.. changesCopy.Where(c =>
-                          (c.Name != null && c.Name.Contains(searchText, StringComparison.OrdinalIgnoreCase)) ||
-                          (c.Description != null && c.Description.Contains(searchText, StringComparison.OrdinalIgnoreCase)) ||
-                          (c.ApplicationName != null && c.ApplicationName.Contains(searchText, StringComparison.OrdinalIgnoreCase)) ||
-                          (c.Intervention != null && c.Intervention.Contains(searchText, StringComparison.OrdinalIgnoreCase)) ||
-                          (c.Publisher != null && c.Publisher.Contains(searchText, StringComparison.OrdinalIgnoreCase)))];
-                });
-
-                if (IsDisposed)
+                if (IsDisposed || !_filterGate.IsCurrent(ticket))
                 {
                     return;
                 }
@@ -182,9 +191,19 @@ namespace MinimalFirewall
                     bindableList.Sort("Timestamp", ListSortDirection.Descending);
                 }
 
-                _bindingSource.DataSource = bindableList;
-                _bindingSource.RaiseListChangedEvents = true; 
-                _bindingSource.ResetBindings(false); 
+                // Silence list-change events only while the data source is swapped, and
+                // always turn them back on, or the grid stops following later changes.
+                _bindingSource.RaiseListChangedEvents = false;
+                try
+                {
+                    _bindingSource.DataSource = bindableList;
+                }
+                finally
+                {
+                    _bindingSource.RaiseListChangedEvents = true;
+                }
+
+                _bindingSource.ResetBindings(false);
                 systemChangesDataGridView.Refresh();
 
                 foreach (DataGridViewColumn col in systemChangesDataGridView.Columns)

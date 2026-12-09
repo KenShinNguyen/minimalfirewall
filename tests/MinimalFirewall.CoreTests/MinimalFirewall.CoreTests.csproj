@@ -1,0 +1,89 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Cross-platform unit tests: plain C# logic (IP/port parsing, caches, helpers) that
+    needs neither WinForms nor the Windows Firewall COM API. It builds with the .NET SDK
+    alone, so it runs on Linux and macOS as well as Windows:
+
+      dotnet test tests/MinimalFirewall.CoreTests/MinimalFirewall.CoreTests.csproj
+
+    It compiles the listed app sources and test files directly instead of referencing
+    MinimalFirewall.csproj (a net10.0-windows WinForms app with a COM reference).
+    The same test files still run in MinimalFirewall.Tests on Windows.
+    Add a source file here only if it uses no Windows-only API.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsTestProject>true</IsTestProject>
+    <!-- xunit v3 test projects are executables. -->
+    <OutputType>Exe</OutputType>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>MinimalFirewall.Tests</RootNamespace>
+    <!-- The app sources keep their own folder layout; do not pick up anything by glob. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit.v3.mtp-off" Version="4.0.4" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="../MinimalFirewall.Tests/xunit.runner.json" Link="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- App sources under test. -->
+  <ItemGroup>
+    <Compile Include="../../src/ApplicationRuleReplacementService.cs" Link="src/ApplicationRuleReplacementService.cs" />
+    <Compile Include="../../src/DataModels.cs" Link="src/DataModels.cs" />
+    <Compile Include="../../src/DuplicateRuleCleanup.cs" Link="src/DuplicateRuleCleanup.cs" />
+    <Compile Include="../../src/FileUtility.cs" Link="src/FileUtility.cs" />
+    <Compile Include="../../src/FirewallConfigTransferCoordinator.cs" Link="src/FirewallConfigTransferCoordinator.cs" />
+    <Compile Include="../../src/FirewallOutboundAction.cs" Link="src/FirewallOutboundAction.cs" />
+    <Compile Include="../../src/FirewallPolicyOperationResult.cs" Link="src/FirewallPolicyOperationResult.cs" />
+    <Compile Include="../../src/FirewallRuleSnapshot.cs" Link="src/FirewallRuleSnapshot.cs" />
+    <Compile Include="../../src/IAppLogger.cs" Link="src/IAppLogger.cs" />
+    <Compile Include="../../src/IFirewallPolicyAdminBackend.cs" Link="src/IFirewallPolicyAdminBackend.cs" />
+    <Compile Include="../../src/IFirewallProfileGuardBackend.cs" Link="src/IFirewallProfileGuardBackend.cs" />
+    <Compile Include="../../src/IFirewallRuleCreationBackend.cs" Link="src/IFirewallRuleCreationBackend.cs" />
+    <Compile Include="../../src/IFirewallRuleGroupBackend.cs" Link="src/IFirewallRuleGroupBackend.cs" />
+    <Compile Include="../../src/IFirewallRuleLifecycleBackend.cs" Link="src/IFirewallRuleLifecycleBackend.cs" />
+    <Compile Include="../../src/IFirewallRuleObservationBackend.cs" Link="src/IFirewallRuleObservationBackend.cs" />
+    <Compile Include="../../src/IFirewallRuleQueryBackend.cs" Link="src/IFirewallRuleQueryBackend.cs" />
+    <Compile Include="../../src/IFirewallRuleUpdateBackend.cs" Link="src/IFirewallRuleUpdateBackend.cs" />
+    <Compile Include="../../src/ISystemFirewallRuleBackend.cs" Link="src/ISystemFirewallRuleBackend.cs" />
+    <Compile Include="../../src/LatestRequestGate.cs" Link="src/LatestRequestGate.cs" />
+    <Compile Include="../../src/MFWConstants.cs" Link="src/MFWConstants.cs" />
+    <Compile Include="../../src/ObservableViewModel.cs" Link="src/ObservableViewModel.cs" />
+    <Compile Include="../../src/PublisherIdentity.cs" Link="src/PublisherIdentity.cs" />
+    <Compile Include="../../src/RotatingFileAppLogger.cs" Link="src/RotatingFileAppLogger.cs" />
+    <Compile Include="../../src/SafeAsyncRunner.cs" Link="src/SafeAsyncRunner.cs" />
+    <Compile Include="../../src/SharedServiceHost.cs" Link="src/SharedServiceHost.cs" />
+    <Compile Include="../../src/SlidingCache.cs" Link="src/SlidingCache.cs" />
+    <Compile Include="../../src/TypedObjects.cs" Link="src/TypedObjects.cs" />
+    <Compile Include="../../src/WfpAuditPolicyCoordinator.cs" Link="src/WfpAuditPolicyCoordinator.cs" />
+    <Compile Include="../../src/WfpAuditPolicyLease.cs" Link="src/WfpAuditPolicyLease.cs" />
+  </ItemGroup>
+
+  <!-- Shared test files. -->
+  <ItemGroup>
+    <Compile Include="../MinimalFirewall.Tests/AppLogReportTests.cs" Link="Tests/AppLogReportTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/DuplicateRuleCleanupTests.cs" Link="Tests/DuplicateRuleCleanupTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/FirewallConfigTransferCoordinatorTests.cs" Link="Tests/FirewallConfigTransferCoordinatorTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/FirewallRuleUpdateBoundaryTests.cs" Link="Tests/FirewallRuleUpdateBoundaryTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/LatestRequestGateTests.cs" Link="Tests/LatestRequestGateTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/PublisherIdentityTests.cs" Link="Tests/PublisherIdentityTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/RotatingFileAppLoggerTests.cs" Link="Tests/RotatingFileAppLoggerTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/SafeAsyncRunnerTests.cs" Link="Tests/SafeAsyncRunnerTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/SharedServiceHostTests.cs" Link="Tests/SharedServiceHostTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/TypedObjectRangeTests.cs" Link="Tests/TypedObjectRangeTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/WfpAuditPolicyCoordinatorTests.cs" Link="Tests/WfpAuditPolicyCoordinatorTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/WfpAuditPolicyLeaseTests.cs" Link="Tests/WfpAuditPolicyLeaseTests.cs" />
+  </ItemGroup>
+</Project>
