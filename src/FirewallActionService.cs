@@ -1073,22 +1073,24 @@ namespace MinimalFirewall
 
             activityLogger.LogDebug($"Toggling Lockdown. Current state: {(currentState == FirewallPolicyState.Block ? "Locked" : "Unlocked")}. New state: {(newLockdownState ? "Locked" : "Unlocked")}.");
 
-            try
-            {
-                PrepareLockdownPrerequisites(newLockdownState);
-            }
-            catch (InvalidOperationException ex)
-            {
-                activityLogger.LogException("PrepareLockdownPrerequisites", ex);
-                ShowLockdownMessage(
-                    "The system firewall rules could not be prepared, so Lockdown was not changed.\n\n" +
-                    (string.IsNullOrWhiteSpace(ex.Message) ? "Check the Windows Firewall service and run Minimal Firewall as Administrator." : ex.Message),
-                    "Lockdown Error");
-                return false;
-            }
-
             if (newLockdownState)
             {
+                // The networking prerequisites must be installed before entering Lockdown,
+                // but MUST remain installed until a requested unlock succeeds on all profiles.
+                try
+                {
+                    PrepareLockdownPrerequisites(enableLockdown: true);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    activityLogger.LogException("PrepareLockdownPrerequisites", ex);
+                    ShowLockdownMessage(
+                        "The system firewall rules could not be prepared, so Lockdown was not changed.\n\n" +
+                        (string.IsNullOrWhiteSpace(ex.Message) ? "Check the Windows Firewall service and run Minimal Firewall as Administrator." : ex.Message),
+                        "Lockdown Error");
+                    return false;
+                }
+
                 try
                 {
                     EnableLockdownAuditPolicy();
@@ -1179,9 +1181,9 @@ namespace MinimalFirewall
                         : applySummary),
                     "Lockdown Error");
 
-                if (applyResult?.RollbackIncomplete != true)
+                if (newLockdownState && applyResult?.RollbackIncomplete != true)
                 {
-                    // The previous policy is back, so put the system rules back to match it.
+                    // Only an attempted lock has modified prerequisites at this point.
                     TryRevertLockdownPrerequisites(newLockdownState);
                 }
 
@@ -1195,6 +1197,24 @@ namespace MinimalFirewall
                 }
 
                 return false;
+            }
+
+            if (!newLockdownState)
+            {
+                try
+                {
+                    PrepareLockdownPrerequisites(enableLockdown: false);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    // The backend already verified Allow. Do not report Block or re-lock
+                    // merely because removing a leftover MFW rule failed.
+                    activityLogger.LogException("CleanupUnlockPrerequisites", ex);
+                    ShowLockdownMessage(
+                        "Lockdown was disabled, but some Minimal Firewall rules could not be removed. " +
+                        "Check the activity log; remaining rules may still restrict traffic.",
+                        "Lockdown Rule Cleanup");
+                }
             }
 
             CompleteLockdownTransition(newLockdownState);
