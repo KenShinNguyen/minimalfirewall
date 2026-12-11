@@ -251,6 +251,15 @@ public sealed class JsonImportExportTests
         sourceBackend.Seed(new FirewallRuleSnapshot(
             "MFW - Core Networking - IPv6", "", true, (int)Directions.Outgoing, true, 41, "System", "",
             "*", "*", "*", "*", 0x7FFFFFFF, MFWConstants.MainRuleGroup, "All", ""));
+        var disabled = new FirewallRuleSnapshot(
+            "MFW - Disabled DNS", "", false, (int)Directions.Outgoing, false, 17, "", "Dnscache",
+            "*", "53", "*", "*", 2, MFWConstants.MainRuleGroup, "Wireless", "");
+        sourceBackend.Seed(disabled, disabled with
+        {
+            Name = "Unrelated Windows group",
+            Grouping = "Core Networking",
+            IsEnabled = true
+        });
         using var sourceWildcard = CreateWildcardService();
         string storage = Path.Combine(Path.GetTempPath(), $"mfw-json-kernel-{Guid.NewGuid():N}");
         Directory.CreateDirectory(storage);
@@ -284,7 +293,9 @@ public sealed class JsonImportExportTests
 
         var exported = JsonSerializer.Deserialize(json, ExportContainerJsonContext.Default.ExportContainer);
         Assert.NotNull(exported);
-        var exportedRule = Assert.Single(exported!.AdvancedRules);
+        Assert.Equal(2, exported!.AdvancedRules.Count);
+        Assert.DoesNotContain(exported.AdvancedRules, rule => rule.Name == "Unrelated Windows group");
+        var exportedRule = Assert.Single(exported.AdvancedRules, rule => rule.Name == "MFW - Core Networking - IPv6");
         Assert.Equal("System", exportedRule.ApplicationName);
 
         var targetBackend = new InMemoryFirewallBackend();
@@ -299,13 +310,43 @@ public sealed class JsonImportExportTests
 
         bool accepted = targetActions.EnqueueImportTasks(json, replace: false, out int advancedCount, out _);
         Assert.True(accepted);
-        Assert.Equal(1, advancedCount);
+        Assert.Equal(2, advancedCount);
 
         await queue.WhenIdleAsync();
 
+        var restoredDisabled = Assert.Single(targetBackend.Rules, rule => rule.Name == disabled.Name);
+        Assert.False(restoredDisabled.IsEnabled);
+        Assert.False(restoredDisabled.IsAllow);
+        Assert.Equal(disabled.ServiceName, restoredDisabled.ServiceName);
+        Assert.Equal(disabled.RemotePorts, restoredDisabled.RemotePorts);
+        Assert.Equal(disabled.Profiles, restoredDisabled.Profiles);
+        Assert.Equal(disabled.InterfaceTypes, restoredDisabled.InterfaceTypes);
         var imported = Assert.Single(targetBackend.Rules, rule => rule.Name == "MFW - Core Networking - IPv6");
         Assert.Equal("System", imported.ApplicationName);
         Assert.Equal(41, imported.Protocol);
+    }
+
+    [Fact]
+    public async Task Export_PartialSnapshot_DoesNotReplaceExistingBackup()
+    {
+        var backend = new InMemoryFirewallBackend
+        {
+            SnapshotFailures = [new FirewallRuleOperationFailure("unreadable", new IOException("partial"))]
+        };
+        using var wildcard = CreateWildcardService();
+        using var actions = CreateActionsService(backend, wildcard);
+        var path = Path.Combine(Path.GetTempPath(), $"mfw-backup-{Guid.NewGuid():N}.json");
+        try
+        {
+            await File.WriteAllTextAsync(path, "known good", TestContext.Current.CancellationToken);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                new FirewallConfigTransferCoordinator().ExportAsync(path, actions.ExportAllMfwRulesAsync, TestContext.Current.CancellationToken));
+            Assert.Equal("known good", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     private static WildcardRuleService CreateWildcardService()

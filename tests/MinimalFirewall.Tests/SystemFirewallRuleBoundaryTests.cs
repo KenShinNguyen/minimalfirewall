@@ -224,6 +224,43 @@ public sealed class SystemFirewallRuleBoundaryTests
     }
 
     [Theory]
+    [InlineData("Dhcp", true)]
+    [InlineData("DHCP", true)]
+    [InlineData("Dnscache", false)]
+    [InlineData("*", false)]
+    [InlineData(null, false)]
+    public void HasSameShape_RequiresTheSpecificService(string? liveService, bool expected)
+    {
+        var definition = new SystemFirewallRuleDefinition("dhcp", "", FirewallActionsService.SvchostPath, "Dhcp",
+            SystemFirewallRuleDirection.Outbound, SystemFirewallRuleAction.Allow, SystemFirewallRuleProtocol.Udp,
+            "67", "68", Enabled: true);
+        Assert.Equal(expected, SystemFirewallRuleMapper.HasSameShape(definition,
+            NetFwTypeLib.NET_FW_RULE_DIRECTION_.NET_FW_RULE_DIR_OUT, NetFwTypeLib.NET_FW_ACTION_.NET_FW_ACTION_ALLOW,
+            17, FirewallActionsService.SvchostPath, liveService));
+    }
+
+    [Theory]
+    [InlineData(int.MaxValue, "All", "*", "*", "53,443,853", true)]
+    [InlineData(7, "wireless,LAN,RemoteAccess", null, null, "853, 53,443", true)]
+    [InlineData(3, "All", "*", "*", "53,443,853", false)]
+    [InlineData(7, "LAN", "*", "*", "53,443,853", false)]
+    [InlineData(7, "All", "127.0.0.1", "*", "53,443,853", false)]
+    [InlineData(7, "All", "*", "80", "53,443,853", false)]
+    [InlineData(7, "All", "*", "*", "443,853", false)]
+    [InlineData(7, "All", "*", "*", "*", false)]
+    public void SystemRules_RequireMatchingScope(int profiles, string types, string? localAddress,
+        string? localPorts, string remotePorts, bool expected)
+    {
+        var definition = new SystemFirewallRuleDefinition("dns", "", FirewallActionsService.SvchostPath, "Dnscache",
+            SystemFirewallRuleDirection.Outbound, SystemFirewallRuleAction.Allow, SystemFirewallRuleProtocol.Tcp,
+            "53,443,853", "*", Enabled: true);
+        Assert.Equal(expected, SystemFirewallRuleMapper.HasExpectedNetworkScope(
+            definition, profiles, types, null, localAddress, localPorts, remotePorts));
+        Assert.False(SystemFirewallRuleMapper.HasExpectedNetworkScope(
+            definition, profiles, types, new[] { "Ethernet" }, localAddress, localPorts, remotePorts));
+    }
+
+    [Theory]
     [InlineData("8.8.8.8")]
     [InlineData("1.1.1.1")]
     [InlineData("20.42.0.1")]

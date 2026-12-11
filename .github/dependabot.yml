@@ -13,6 +13,7 @@ updates:
     directories:
       - /src
       - /tests/MinimalFirewall.Tests
+      - /tests/MinimalFirewall.CoreTests
     schedule:
       interval: weekly
     groups:

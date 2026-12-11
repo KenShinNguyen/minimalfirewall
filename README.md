@@ -147,6 +147,13 @@ Minimal Firewall is a **Windows Forms** application written in **C#** on the **.
 For dark theme, Minimal Firewall uses a modified version of [Dark-Mode-Forms](https://github.com/BlueMystical/Dark-Mode-Forms). 
     
 
+## Windows 10: Wi-Fi says “No Internet” in Lockdown
+
+1. Check whether Windows still shows the Wi-Fi network as **connected**. An association failure is not the same as a blocked DHCP lease, name resolution, or Windows' Internet-status probe. In a local terminal, `netsh wlan show interfaces` shows association and `ipconfig /all` shows the lease, gateway and DNS servers. Do not post the full output publicly.
+2. If connected, a missing DHCP lease (often only a 169.254.x.x IPv4 address on an IPv4 LAN) points to DHCP, not DNS. With a valid lease and gateway, `nslookup example.com` checks DNS separately. If web access works but the icon still says “No Internet”, check the NCSI probe or deployment policy rather than opening all traffic.
+3. For local recovery, the tray menu has **Disable Lockdown**. **Block All Traffic** is a separate, explicit block: it can still block connections after Lockdown is disabled. Do not remove unrelated rules or reset Windows Firewall. Managed policy may require the network administrator.
+4. Do not allow every service hosted by `svchost.exe`. The maintained prerequisites are scoped to named services and protocols; mDNS and LLMNR are for local discovery, not general Internet connectivity. An explicit block can override an allow. Use the activity log to identify the blocked service/protocol before adding an exception.
+
 ## Contributing
 
 Contributions are welcome! Please submit an issue, a discussion, or a pull request. Feel free to drop a question or discussion in the discussions tab. 

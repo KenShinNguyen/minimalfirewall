@@ -183,9 +183,18 @@ internal sealed class FirewallConfigTransferCoordinator
 
         try
         {
-            container = JsonSerializer.Deserialize(
-                jsonContent,
-                ExportContainerJsonContext.Default.ExportContainer);
+            // Unknown fields are forward compatible, but an unrelated JSON object is
+            // not an empty backup: Replace would delete the current rules.
+            using var document = JsonDocument.Parse(jsonContent);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !(HasArray(root, "AdvancedRules") || HasArray(root, "WildcardRules")))
+            {
+                failureReason = "The selected backup must contain an AdvancedRules or WildcardRules array.";
+                return false;
+            }
+
+            container = root.Deserialize(ExportContainerJsonContext.Default.ExportContainer);
         }
         catch (JsonException)
         {
@@ -242,6 +251,9 @@ internal sealed class FirewallConfigTransferCoordinator
                 container = null;
                 return false;
             }
+
+            // Rule creation expects the canonical form; preview must agree with what is applied.
+            rule.Status = string.Equals(rule.Status, "Allow", StringComparison.OrdinalIgnoreCase) ? "Allow" : "Block";
         }
 
         for (int index = 0; index < container.WildcardRules.Count; index++)
@@ -271,4 +283,7 @@ internal sealed class FirewallConfigTransferCoordinator
 
         return true;
     }
+
+    private static bool HasArray(JsonElement root, string name)
+        => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array;
 }

@@ -76,7 +76,30 @@ public sealed class FirewallActionsServiceLockdownTests
         Assert.Equal(0, service.AuditEnableCalls);
         Assert.Equal(0, service.VerifyCalls);
         Assert.Equal(0, service.AuditRestoreCalls);
+        Assert.Equal(0, service.PrepareCalls); // A failed unlock must not remove DHCP or DNS.
         Assert.Equal(0, service.CompleteCalls);
+        Assert.Equal(FirewallOutboundAction.Allow, backend.LastRequestedAction);
+    }
+
+    [Fact]
+    public void ToggleLockdown_FailedCleanupAfterVerifiedUnlock_DoesNotRelock()
+    {
+        var backend = new FakeFirewallBackend(FirewallPolicyState.Block);
+        var service = new TestableFirewallActionsService(backend)
+        {
+            OnPrepare = enable =>
+            {
+                Assert.False(enable);
+                Assert.Equal(FirewallOutboundAction.Allow, backend.LastRequestedAction);
+                throw new InvalidOperationException("cleanup failure");
+            }
+        };
+
+        Assert.True(service.ToggleLockdown());
+        Assert.Equal(1, service.PrepareCalls);
+        Assert.Equal(1, service.CompleteCalls);
+        Assert.False(service.LastCompletedState);
+        Assert.Equal("Lockdown Rule Cleanup", Assert.Single(service.LockdownMessages).Caption);
         Assert.Equal(FirewallOutboundAction.Allow, backend.LastRequestedAction);
     }
 
@@ -129,6 +152,7 @@ public sealed class FirewallActionsServiceLockdownTests
         {
         }
 
+        public Action<bool>? OnPrepare { get; init; }
         public int PrepareCalls { get; private set; }
         public int AuditEnableCalls { get; private set; }
         public int AuditRestoreCalls { get; private set; }
@@ -144,6 +168,7 @@ public sealed class FirewallActionsServiceLockdownTests
         {
             PrepareCalls++;
             LastPreparedState = enableLockdown;
+            OnPrepare?.Invoke(enableLockdown);
         }
 
         protected override void EnableLockdownAuditPolicy()

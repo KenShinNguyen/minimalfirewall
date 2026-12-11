@@ -160,6 +160,29 @@ namespace MinimalFirewall
             }, token);
         }
 
+        // Do not export the UI's cached, enabled-only aggregate, or unrelated Windows
+        // rules. An incomplete read must never replace a known-good backup.
+        internal Task<List<AdvancedRuleViewModel>> GetRulesForBackupAsync()
+            => Task.Run(() =>
+            {
+                var result = _ruleQueryBackend.GetAllRuleSnapshots();
+                if (!result.Succeeded || result.Value is null || result.RuleFailures.Count != 0)
+                {
+                    throw new InvalidOperationException(
+                        "Could not read a complete firewall rule snapshot. The backup has not been written.",
+                        result.Exception);
+                }
+
+                return result.Value
+                    .Where(rule => MfwRuleGroups.IsMfwGroup(rule.Grouping))
+                    .Select(snapshot =>
+                    {
+                        var rule = CreateAdvancedRuleViewModel(snapshot);
+                        rule.DateAdded = _ruleTimestampService.Get(rule.Name);
+                        return rule;
+                    }).ToList();
+            });
+
         private static string MergeDistinct(IEnumerable<string> items)
         {
             var distinctItems = items.Where(p => !string.IsNullOrEmpty(p) && p != "*").Distinct().ToList();

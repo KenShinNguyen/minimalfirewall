@@ -2,7 +2,8 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    # Verify Windows/MSBuild and pure rule logic on isolated review branches before opening a PR.
+    branches: [main, 'upgrade/dots-review*']
   pull_request:
 
 permissions:

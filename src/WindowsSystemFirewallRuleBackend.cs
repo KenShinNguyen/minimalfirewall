@@ -140,6 +140,8 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
 
         try
         {
+            // COM port properties only apply to TCP and UDP (do not read them on an Any rule).
+            bool usesPorts = rule.Protocol is 6 or 17;
             if (!SystemFirewallRuleMapper.HasSameShape(
                     definition,
                     rule.Direction,
@@ -147,7 +149,10 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
                     rule.Protocol,
                     rule.ApplicationName,
                     rule.serviceName,
-                    rule.RemoteAddresses))
+                    rule.RemoteAddresses) ||
+                !SystemFirewallRuleMapper.HasExpectedNetworkScope(
+                    definition, rule.Profiles, rule.InterfaceTypes, rule.Interfaces, rule.LocalAddresses,
+                    usesPorts ? rule.LocalPorts : null, usesPorts ? rule.RemotePorts : null))
             {
                 return SystemFirewallRuleState.Mismatched;
             }
@@ -262,7 +267,7 @@ internal static class SystemFirewallRuleMapper
 
     /// <summary>
     /// Whether a live rule has the definition's direction, action and protocol, the same program
-    /// (see <see cref="SameApplication"/>) and the same "has a service" target.
+    /// (see <see cref="SameApplication"/>) and the same service short name.
     /// When <paramref name="remoteAddresses"/> is given, the remote address scope must match too,
     /// so a rule that was narrowed (or widened) by a later version is replaced instead of kept.
     /// </summary>
@@ -278,8 +283,28 @@ internal static class SystemFirewallRuleMapper
            action == ToComAction(definition.Action) &&
            protocol == ToComProtocol(definition.Protocol) &&
            SameApplication(applicationName, definition.ApplicationName) &&
-           string.IsNullOrWhiteSpace(serviceName) == string.IsNullOrWhiteSpace(definition.ServiceName) &&
+           string.Equals(serviceName?.Trim() ?? "", definition.ServiceName?.Trim() ?? "", StringComparison.OrdinalIgnoreCase) &&
            (remoteAddresses is null || SameAddressScope(remoteAddresses, definition.RemoteAddresses));
+
+    // Owned system definitions are created on every profile/interface with any local IP.
+    // A rule for LAN only, or for another DHCP/DNS port, will not protect Wi-Fi in Lockdown.
+    internal static bool HasExpectedNetworkScope(SystemFirewallRuleDefinition definition, int profiles,
+        string? interfaceTypes, object? interfaces, string? localAddresses, string? localPorts, string? remotePorts)
+    {
+        const int domainPrivatePublic = 1 | 2 | 4;
+        return (profiles & domainPrivatePublic) == domainPrivatePublic &&
+               (string.IsNullOrWhiteSpace(interfaceTypes) || interfaceTypes.Trim().Equals("All", StringComparison.OrdinalIgnoreCase) ||
+                TokenSet(interfaceTypes).SetEquals(["LAN", "Wireless", "RemoteAccess"])) &&
+               (interfaces is null or DBNull || interfaces is Array { Length: 0 }) &&
+               IsAnyAddress(localAddresses) &&
+               (definition.Protocol is not (SystemFirewallRuleProtocol.Tcp or SystemFirewallRuleProtocol.Udp) ||
+                (TokenSet(localPorts).SetEquals(TokenSet(definition.LocalPorts)) &&
+                 TokenSet(remotePorts).SetEquals(TokenSet(definition.RemotePorts))));
+    }
+
+    private static HashSet<string> TokenSet(string? value)
+        => new((string.IsNullOrWhiteSpace(value) ? "*" : value).Split(',',
+            StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Compares a live rule's program with the definition's. Environment variables are expanded
