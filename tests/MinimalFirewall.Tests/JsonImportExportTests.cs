@@ -340,7 +340,7 @@ public sealed class JsonImportExportTests
         {
             await File.WriteAllTextAsync(path, "known good", TestContext.Current.CancellationToken);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                new FirewallConfigTransferCoordinator().ExportAsync(path, actions.ExportAllMfwRulesAsync));
+                new FirewallConfigTransferCoordinator().ExportAsync(path, actions.ExportAllMfwRulesAsync, TestContext.Current.CancellationToken));
             Assert.Equal("known good", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
         }
         finally
