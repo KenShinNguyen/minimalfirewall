@@ -233,6 +233,9 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
             comRules = firewallPolicy.Rules;
             if (comRules == null)
             {
+                failures.Add(new FirewallRuleOperationFailure(
+                    "<rules>",
+                    new InvalidOperationException("Windows Firewall rules collection is unavailable.")));
                 return;
             }
 

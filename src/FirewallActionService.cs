@@ -2166,10 +2166,8 @@ namespace MinimalFirewall
 
         public async Task<string> ExportAllMfwRulesAsync()
         {
-            var advancedRules = await _dataService.GetAggregatedRulesAsync(CancellationToken.None);
+            var advancedRules = await _dataService.GetRulesForBackupAsync();
             var portableAdvancedRules = advancedRules
-                .SelectMany(rule => rule.UnderlyingRules ?? [])
-                .OfType<AdvancedRuleViewModel>()
                 // Never export Block All: importing it would silently cut the network.
                 .Where(rule => !IsBlockAllRuleName(rule.Name) &&
                                !rule.Name.StartsWith(TemporaryRulePrefix, StringComparison.OrdinalIgnoreCase))

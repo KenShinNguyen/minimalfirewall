@@ -20,6 +20,7 @@ public sealed class InMemoryFirewallBackend :
     private readonly List<string> _operations = [];
 
     public bool ThrowOnQuery { get; set; }
+    public IReadOnlyList<FirewallRuleOperationFailure> SnapshotFailures { get; set; } = [];
     public bool ThrowOnMutate { get; set; }
     public bool FailMutations { get; set; }
     public FirewallPolicyState PolicyState { get; set; } = FirewallPolicyState.Allow;
@@ -89,7 +90,7 @@ public sealed class InMemoryFirewallBackend :
     {
         SnapshotQueryCalls++;
         ThrowIfQueryingFails();
-        return FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSnapshot>>.Success(_rules.ToArray());
+        return FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSnapshot>>.Success(_rules.ToArray(), SnapshotFailures);
     }
 
     public FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>> GetMfwRules()

@@ -101,6 +101,23 @@ public sealed class FirewallConfigTransferCoordinatorTests : IDisposable
         Assert.Empty(result.WildcardRules);
     }
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"UnrelatedRules\":[]}")]
+    [InlineData("{\"AdvancedRules\":null,\"WildcardRules\":null}")]
+    public void TryDeserializeAndValidate_DoesNotTreatUnrecognizedJsonAsEmptyBackup(string json)
+    {
+        Assert.False(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(json, out _, out _));
+    }
+
+    [Fact]
+    public void TryDeserializeAndValidate_CanonicalizesAcceptedActionCasing()
+    {
+        const string json = """{"AdvancedRules":[{"Name":"Test","Status":"allow","Direction":2,"Protocol":6}]}""";
+        Assert.True(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(json, out var backup, out var error), error);
+        Assert.Equal("Allow", Assert.Single(backup!.AdvancedRules).Status);
+    }
+
     [Fact]
     public async Task ReadImportPreviewAsync_RejectsFilesAboveConfiguredLimit()
     {
