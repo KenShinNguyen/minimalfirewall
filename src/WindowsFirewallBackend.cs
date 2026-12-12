@@ -164,6 +164,18 @@ public sealed class WindowsFirewallBackend : IFirewallBackend
                 }
             }
 
+            // A successful COM set is not proof that Windows retained the value.
+            // Include untouched profiles: an earlier read or write may also have failed.
+            if (anyFailed && !FirewallRollbackVerification.MatchesPrevious(
+                    results,
+                    profile => FirewallOutboundActionMapper.TryFromComAction(
+                        firewallPolicy.DefaultOutboundAction[(NET_FW_PROFILE_TYPE2_)profile]),
+                    ReadGroupPolicyDefaultOutboundAction))
+            {
+                rollbackIncomplete = true;
+                AppLog.Report("[ERROR] Unable to verify all previous outbound profile actions after a failed policy change.");
+            }
+
             return new SetDefaultOutboundActionResult
             {
                 RequestedAction = requestedAction,
@@ -247,6 +259,9 @@ public sealed class WindowsFirewallBackend : IFirewallBackend
             Succeeded = result.Succeeded,
             RolledBack = result.RolledBack,
             RollbackIncomplete = result.RollbackIncomplete,
+            VerifiedAllowAfterFailure = !result.Succeeded && !result.PolicyUnavailable && !result.RollbackIncomplete &&
+                result.Profiles.Count == AllProfiles.Length &&
+                result.Profiles.All(profile => profile.PreviousAction == FirewallOutboundAction.Allow),
             DiagnosticSummary = result.BuildSummary()
         };
 }

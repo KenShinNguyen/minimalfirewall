@@ -1171,9 +1171,14 @@ namespace MinimalFirewall
                         ? "Failed to change default outbound policy."
                         : $"Failed to change default outbound policy.\n{applySummary}");
 
-                string message = applyResult?.RollbackIncomplete == true
-                    ? "The default outbound policy could not be changed, and restoring the previous policy did not fully succeed.\n\n"
+                bool safeToRemove = applyResult is { VerifiedAllowAfterFailure: true, RollbackIncomplete: false };
+                string message = applyResult is null || applyResult.RollbackIncomplete
+                    ? "The default outbound policy change failed and the previous policy could not be verified.\n\n"
                     : "The default outbound policy was not changed.\n\n";
+                if (newLockdownState && !safeToRemove)
+                {
+                    message += "Networking rules were retained because Allow was not confirmed on all profiles.\n\n";
+                }
 
                 ShowLockdownMessage(
                     message + (string.IsNullOrWhiteSpace(applySummary)
@@ -1181,19 +1186,14 @@ namespace MinimalFirewall
                         : applySummary),
                     "Lockdown Error");
 
-                if (newLockdownState && applyResult?.RollbackIncomplete != true)
+                if (newLockdownState && safeToRemove)
                 {
-                    // Only an attempted lock has modified prerequisites at this point.
                     TryRevertLockdownPrerequisites(newLockdownState);
-                }
-
-                if (newLockdownState && applyResult?.RollbackIncomplete != true)
-                {
                     TryRestoreLockdownAuditPolicy();
                 }
                 else if (newLockdownState)
                 {
-                    activityLogger.LogDebug("Retaining the temporary audit policy because firewall rollback was incomplete.");
+                    activityLogger.LogDebug("Retaining prerequisites and audit policy because Allow was not verified on all profiles.");
                 }
 
                 return false;

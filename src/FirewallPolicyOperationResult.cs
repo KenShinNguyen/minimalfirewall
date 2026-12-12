@@ -10,5 +10,8 @@ public sealed class FirewallPolicyOperationResult
 
     public bool RollbackIncomplete { get; init; }
 
+    /// <summary>Only true after a failed transition was re-read as Allow on all three profiles.</summary>
+    public bool VerifiedAllowAfterFailure { get; init; }
+
     public string? DiagnosticSummary { get; init; }
 }

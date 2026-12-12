@@ -45,22 +45,53 @@ public sealed class FirewallActionsServiceLockdownTests
     }
 
     [Fact]
-    public void ToggleLockdown_FailedFirewallApply_RestoresAuditWhenRollbackIsComplete()
+    public void ToggleLockdown_BackendThrows_RetainsNetworkRulesAndAudit()
     {
         var backend = new FakeFirewallBackend(
             FirewallPolicyState.Allow,
             writeException: new InvalidOperationException("backend write failed"));
         var service = new TestableFirewallActionsService(backend);
 
-        service.ToggleLockdown();
+        Assert.False(service.ToggleLockdown());
 
         Assert.Equal(1, service.AuditEnableCalls);
         Assert.Equal(1, service.VerifyCalls);
-        Assert.Equal(1, service.AuditRestoreCalls);
+        Assert.Equal(1, service.PrepareCalls);
+        Assert.True(service.LastPreparedState);
+        Assert.Equal(0, service.AuditRestoreCalls);
         Assert.Equal(0, service.CompleteCalls);
         Assert.Single(service.LockdownMessages);
         Assert.Equal("Lockdown Error", service.LockdownMessages[0].Caption);
         Assert.Contains("default outbound policy", service.LockdownMessages[0].Text);
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    public void ToggleLockdown_FailedLock_CleansUpOnlyAfterVerifiedAllow(
+        bool verified, bool incomplete, bool expectCleanup)
+    {
+        var backend = new FakeFirewallBackend(FirewallPolicyState.Allow)
+        {
+            Failure = new FirewallPolicyOperationResult
+            {
+                RequestedAction = FirewallOutboundAction.Block,
+                VerifiedAllowAfterFailure = verified,
+                RollbackIncomplete = incomplete
+            }
+        };
+        var service = new TestableFirewallActionsService(backend);
+
+        Assert.False(service.ToggleLockdown());
+        Assert.Equal(expectCleanup ? 2 : 1, service.PrepareCalls);
+        Assert.Equal(!expectCleanup, service.LastPreparedState);
+        Assert.Equal(expectCleanup ? 1 : 0, service.AuditRestoreCalls);
+        Assert.Equal(0, service.CompleteCalls);
+        if (!expectCleanup)
+        {
+            Assert.Contains("retained", Assert.Single(service.LockdownMessages).Text);
+        }
     }
 
     [Fact]
@@ -221,6 +252,7 @@ public sealed class FirewallActionsServiceLockdownTests
             _writeException = writeException;
         }
 
+        public FirewallPolicyOperationResult? Failure { get; init; }
         public FirewallOutboundAction? LastRequestedAction { get; private set; }
 
         public FirewallPolicyState GetDefaultOutboundState()
@@ -243,7 +275,7 @@ public sealed class FirewallActionsServiceLockdownTests
                 throw _writeException;
             }
 
-            return new FirewallPolicyOperationResult
+            return Failure ?? new FirewallPolicyOperationResult
             {
                 RequestedAction = action,
                 Succeeded = true
