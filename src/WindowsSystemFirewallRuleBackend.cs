@@ -9,11 +9,21 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
 {
     private readonly IFirewallRuleLifecycleBackend _lifecycleBackend;
     private readonly IFirewallRuleCreationBackend _creationBackend;
+    private readonly Func<string, object?> _readItem;
 
     public WindowsSystemFirewallRuleBackend(
         IFirewallRuleLifecycleBackend? lifecycleBackend = null,
         IFirewallRuleCreationBackend? creationBackend = null)
+        : this(lifecycleBackend, creationBackend, ReadComItem)
     {
+    }
+
+    internal WindowsSystemFirewallRuleBackend(
+        IFirewallRuleLifecycleBackend? lifecycleBackend,
+        IFirewallRuleCreationBackend? creationBackend,
+        Func<string, object?> readItem)
+    {
+        _readItem = readItem;
         _lifecycleBackend = lifecycleBackend ?? new WindowsFirewallRuleLifecycleBackend();
         _creationBackend = creationBackend ?? new WindowsFirewallRuleCreationBackend();
     }
@@ -27,6 +37,9 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
                 case SystemFirewallRuleState.Active:
                     return SystemFirewallRuleOperationResult.Success();
 
+                case SystemFirewallRuleState.Missing:
+                    break;
+
                 case SystemFirewallRuleState.Mismatched:
                     // A stale copy with a different direction, action, protocol or target
                     // must not stand in for the requested rule: replace it.
@@ -38,6 +51,9 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
                     }
 
                     break;
+
+                default:
+                    return SystemFirewallRuleOperationResult.Failure("Could not verify the existing system rule.");
             }
 
             var creationResult = _creationBackend.CreateRule(
@@ -70,12 +86,7 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
                 : SystemFirewallRuleOperationResult.Failure(
                     creationResult.Error ?? "Failed to create firewall rule.");
         }
-        catch (COMException ex)
-        {
-            return SystemFirewallRuleOperationResult.Failure(
-                $"{FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
-        }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (IsRuleAccessError(ex))
         {
             return SystemFirewallRuleOperationResult.Failure(
                 $"{FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
@@ -96,7 +107,7 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
                 ? SystemFirewallRuleOperationResult.Success()
                 : SystemFirewallRuleOperationResult.Failure(result.Error ?? "Failed to delete firewall rule.");
         }
-        catch (COMException ex)
+        catch (Exception ex) when (IsRuleAccessError(ex))
         {
             return SystemFirewallRuleOperationResult.Failure(
                 $"{FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
@@ -109,14 +120,18 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
         {
             return InspectRule(definition, enableIfDisabled: false);
         }
-        catch (COMException ex)
+        catch (Exception ex) when (IsRuleAccessError(ex))
         {
             AppLog.Report($"[ERROR] GetRuleState ('{definition.Name}'): {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
             return SystemFirewallRuleState.Unknown;
         }
     }
 
-    private static bool RuleExists(string ruleName)
+    private static bool IsRuleAccessError(Exception ex) =>
+        ex is COMException or InvalidOperationException or UnauthorizedAccessException or
+            System.Security.SecurityException or IOException or InvalidCastException or InvalidComObjectException;
+
+    private bool RuleExists(string ruleName)
     {
         INetFwRule2? rule = GetRuleByName(ruleName);
         if (rule == null)
@@ -128,7 +143,7 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
         return true;
     }
 
-    private static SystemFirewallRuleState InspectRule(
+    private SystemFirewallRuleState InspectRule(
         SystemFirewallRuleDefinition definition,
         bool enableIfDisabled)
     {
@@ -175,49 +190,63 @@ public sealed class WindowsSystemFirewallRuleBackend : ISystemFirewallRuleBacken
         }
     }
 
-    private static INetFwRule2? GetRuleByName(string ruleName)
+    private INetFwRule2? GetRuleByName(string ruleName)
     {
         if (string.IsNullOrWhiteSpace(ruleName))
         {
+            throw new InvalidOperationException("A system rule name is required.");
+        }
+
+        object? item;
+        try
+        {
+            item = _readItem(ruleName);
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+        catch (COMException ex) when (ex.HResult == unchecked((int)0x80070002))
+        {
+            // INetFwRules.Item: HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND).
             return null;
         }
 
+        if (item is INetFwRule2 rule)
+        {
+            return rule;
+        }
+
+        if (item != null && Marshal.IsComObject(item))
+        {
+            Marshal.ReleaseComObject(item);
+        }
+
+        throw new InvalidOperationException("Windows did not return a readable firewall rule.");
+    }
+
+    private static object? ReadComItem(string ruleName)
+    {
         INetFwPolicy2? firewallPolicy = null;
         INetFwRules? rulesCollection = null;
-
         try
         {
-            var policyType = Type.GetTypeFromProgID("HNetCfg.FwPolicy2");
-            if (policyType == null)
-            {
-                return null;
-            }
-
-            firewallPolicy = (INetFwPolicy2?)Activator.CreateInstance(policyType);
-            if (firewallPolicy == null)
-            {
-                return null;
-            }
-
-            rulesCollection = firewallPolicy.Rules;
-            if (rulesCollection == null)
-            {
-                return null;
-            }
-
             try
             {
-                return rulesCollection.Item(ruleName) as INetFwRule2;
+                var policyType = Type.GetTypeFromProgID("HNetCfg.FwPolicy2")
+                    ?? throw new InvalidOperationException("Windows Firewall is unavailable.");
+                firewallPolicy = (INetFwPolicy2?)Activator.CreateInstance(policyType)
+                    ?? throw new InvalidOperationException("Could not access Windows Firewall policy.");
+                rulesCollection = firewallPolicy.Rules
+                    ?? throw new InvalidOperationException("Could not read the Windows Firewall rules collection.");
             }
-            catch (FileNotFoundException)
+            catch (Exception ex) when (ex is FileNotFoundException or COMException)
             {
-                return null;
+                // A missing policy component is NOT a missing rule.
+                throw new InvalidOperationException("Could not open the Windows Firewall rules collection.", ex);
             }
-            catch (COMException ex)
-            {
-                AppLog.Report($"[ERROR] GetRuleByName ('{ruleName}'): {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}");
-                return null;
-            }
+
+            return rulesCollection.Item(ruleName);
         }
         finally
         {
