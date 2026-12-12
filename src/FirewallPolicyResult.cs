@@ -139,6 +139,45 @@ namespace MinimalFirewall
         }
     }
 
+    // Read the final state after *all* rollback writes. Even a profile for which
+    // the original write threw cannot be assumed to have remained unchanged.
+    internal static class FirewallRollbackVerification
+    {
+        internal static bool MatchesPrevious(
+            IReadOnlyList<ProfileActionResult> profiles,
+            Func<int, FirewallOutboundAction?> readLocal,
+            Func<int, object?> readPolicy)
+        {
+            int seen = 0;
+            foreach (var profile in profiles)
+            {
+                if (profile.Profile is not (1 or 2 or 4) || (seen & profile.Profile) != 0 ||
+                    profile.PreviousAction is not { } previous)
+                {
+                    return false;
+                }
+
+                try
+                {
+                    if (readLocal(profile.Profile) != previous ||
+                        FirewallGroupPolicy.DescribeOverride(readPolicy(profile.Profile), previous) != null)
+                    {
+                        return false;
+                    }
+                }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException
+                    or System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException)
+                {
+                    return false;
+                }
+
+                seen |= profile.Profile;
+            }
+
+            return seen == (1 | 2 | 4);
+        }
+    }
+
     internal static class FirewallPolicyNames
     {
         public static string Describe(int profile) => profile switch
