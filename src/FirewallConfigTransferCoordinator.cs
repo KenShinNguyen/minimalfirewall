@@ -10,7 +10,8 @@ internal sealed record FirewallConfigImportPreview(
     string JsonContent,
     int AdvancedRuleCount,
     int AllowRuleCount,
-    int WildcardRuleCount);
+    int WildcardRuleCount,
+    int AllProgramsAllowRuleCount = 0);
 
 /// <summary>
 /// Owns the file-system and validation boundary for user-selected firewall backups.
@@ -88,7 +89,117 @@ internal sealed class FirewallConfigTransferCoordinator
                 rule.Status,
                 "Allow",
                 StringComparison.OrdinalIgnoreCase)),
-            container.WildcardRules.Count);
+            container.WildcardRules.Count,
+            advancedRules.Count(IsAllProgramsAllowRule));
+    }
+
+    /// <summary>An Allow rule tied to no program, service or package opens its ports for every application.</summary>
+    internal static bool IsAllProgramsAllowRule(AdvancedRuleViewModel rule) =>
+        string.Equals(rule.Status, "Allow", StringComparison.OrdinalIgnoreCase) &&
+        IsAny(rule.ApplicationName) &&
+        IsAny(rule.ServiceName);
+
+    private static bool IsAny(string? value) =>
+        string.IsNullOrWhiteSpace(value) || value.Trim() == "*" ||
+        value.Trim().Equals("Any", StringComparison.OrdinalIgnoreCase);
+
+    // Address keywords Windows Firewall accepts in a rule.
+    private static readonly HashSet<string> AddressKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "LocalSubnet", "DNS", "DHCP", "WINS", "DefaultGateway", "Internet", "Intranet",
+        "IntranetRemoteAccess", "PlayToDevice", "Ply2Renders", "CaptivePortal", "RemoteCorpNetwork",
+    };
+
+    private static IEnumerable<string> Tokens(string value) =>
+        value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>Numbers, ranges ("80-88") and Windows port keywords ("RPC", "IPHTTPS"...).</summary>
+    private static bool IsValidPortList(string? value) =>
+        IsAny(value) || Tokens(value!).All(token => PortRange.TryParse(token, out _));
+
+    /// <summary>Addresses, ranges, "a.b.c.d/24", "a.b.c.d/255.255.255.0" (as Windows reports them) and keywords.</summary>
+    private static bool IsValidAddressList(string? value) =>
+        IsAny(value) || Tokens(value!).All(IsValidAddressToken);
+
+    private static bool IsValidAddressToken(string token)
+    {
+        if (AddressKeywords.Contains(token) || IPAddressRange.TryParse(token, out _))
+        {
+            return true;
+        }
+
+        string[] parts = token.Split('/');
+        return parts.Length == 2 &&
+               System.Net.IPAddress.TryParse(parts[0], out var address) &&
+               System.Net.IPAddress.TryParse(parts[1], out var mask) &&
+               address.AddressFamily == mask.AddressFamily;
+    }
+
+    /// <summary>"8", "8:0", "3:*" or "*".</summary>
+    private static bool IsValidIcmpList(string value) =>
+        Tokens(value).All(token =>
+        {
+            string[] parts = token.Split(':');
+            return parts.Length is 1 or 2 && parts.All(part => part == "*" || byte.TryParse(part, out _));
+        });
+
+    private const int Tcp = 6;
+    private const int Udp = 17;
+    private const int IcmpV4 = 1;
+    private const int IcmpV6 = 58;
+    private const int AnyProtocol = 256;
+
+    /// <summary>
+    /// Checks the fields Windows would reject when the rule is created. Replace deletes the
+    /// current rules first, so a value that fails only at creation time would lose rules.
+    /// </summary>
+    private static bool TryValidateTraffic(
+        int protocol,
+        string? localPorts,
+        string? remotePorts,
+        string? localAddresses,
+        string? remoteAddresses,
+        string? icmpTypesAndCodes,
+        bool portsAllowedWithAnyProtocol,
+        out string problem)
+    {
+        problem = string.Empty;
+        if (!IsValidPortList(localPorts) || !IsValidPortList(remotePorts))
+        {
+            problem = $"Invalid ports '{localPorts}' / '{remotePorts}'.";
+            return false;
+        }
+
+        bool hasPorts = !IsAny(localPorts) || !IsAny(remotePorts);
+        bool portProtocol = protocol is Tcp or Udp || (portsAllowedWithAnyProtocol && protocol == AnyProtocol);
+        if (hasPorts && !portProtocol)
+        {
+            problem = "Ports can only be set for TCP or UDP.";
+            return false;
+        }
+
+        if (!IsValidAddressList(localAddresses) || !IsValidAddressList(remoteAddresses))
+        {
+            problem = $"Invalid addresses '{localAddresses}' / '{remoteAddresses}'.";
+            return false;
+        }
+
+        if (!IsAny(icmpTypesAndCodes))
+        {
+            if (protocol is not (IcmpV4 or IcmpV6))
+            {
+                problem = "ICMP types can only be set for ICMPv4 or ICMPv6.";
+                return false;
+            }
+
+            if (!IsValidIcmpList(icmpTypesAndCodes!))
+            {
+                problem = $"Invalid ICMP types '{icmpTypesAndCodes}'.";
+                return false;
+            }
+        }
+
+        return true;
     }
 
     internal async Task ExportAsync(
@@ -252,6 +363,14 @@ internal sealed class FirewallConfigTransferCoordinator
                 return false;
             }
 
+            if (!TryValidateTraffic(rule.Protocol, rule.LocalPorts, rule.RemotePorts, rule.LocalAddresses,
+                    rule.RemoteAddresses, rule.IcmpTypesAndCodes, portsAllowedWithAnyProtocol: false, out string problem))
+            {
+                failureReason = $"Advanced rule #{index + 1} ('{rule.Name}'): {problem}";
+                container = null;
+                return false;
+            }
+
             // Rule creation expects the canonical form; preview must agree with what is applied.
             rule.Status = string.Equals(rule.Status, "Allow", StringComparison.OrdinalIgnoreCase) ? "Allow" : "Block";
         }
@@ -276,6 +395,15 @@ internal sealed class FirewallConfigTransferCoordinator
                 rule.Protocol is < 0 or > 256)
             {
                 failureReason = $"Wildcard rule #{index + 1} has invalid required fields.";
+                container = null;
+                return false;
+            }
+
+            // A wildcard with ports and "Any" protocol becomes a TCP and a UDP rule when applied.
+            if (!TryValidateTraffic(rule.Protocol, rule.LocalPorts, rule.RemotePorts, null,
+                    rule.RemoteAddresses, null, portsAllowedWithAnyProtocol: true, out string problem))
+            {
+                failureReason = $"Wildcard rule #{index + 1} ('{rule.FolderPath}'): {problem}";
                 container = null;
                 return false;
             }

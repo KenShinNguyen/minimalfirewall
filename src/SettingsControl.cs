@@ -963,6 +963,9 @@ namespace MinimalFirewall
                 string summary =
                     $"This file contains {preview.AdvancedRuleCount} rule(s) ({preview.AllowRuleCount} Allow) " +
                     $"and {preview.WildcardRuleCount} wildcard rule(s)." +
+                    (preview.AllProgramsAllowRuleCount > 0
+                        ? $"\n\nWarning: {preview.AllProgramsAllowRuleCount} Allow rule(s) name no program or service, so they open their ports for EVERY application."
+                        : string.Empty) +
                     (replace ? "\nAll existing Minimal Firewall rules will be deleted first." : string.Empty) +
                     "\n\nOnly import files you created yourself or fully trust — imported Allow rules open network access for the programs they list.\n\nContinue?";
 

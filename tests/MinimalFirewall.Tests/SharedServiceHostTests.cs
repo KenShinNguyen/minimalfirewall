@@ -54,4 +54,31 @@ public sealed class SharedServiceHostTests
         Assert.False(SharedServiceHost.HostsSeveralServices(pending));
         Assert.Equal(new[] { "Dnscache" }, SharedServiceHost.ServicesForDecision(pending));
     }
+
+    private const string SvchostPath = @"C:\Windows\System32\svchost.exe";
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Unknown Service")]
+    [InlineData(Shared)]
+    public void AutomaticRules_ForSvchost_NeedOneKnownService(string services)
+    {
+        // A wildcard match used to create a rule for every service in the host, or for all of svchost.
+        Assert.Empty(SharedServiceHost.ServicesForAutomaticRule(SvchostPath, services));
+    }
+
+    [Fact]
+    public void AutomaticRules_ForSvchost_UseTheSingleServiceOrTheUsersChoice()
+    {
+        Assert.Equal(new[] { "Dnscache" }, SharedServiceHost.ServicesForAutomaticRule(SvchostPath, "Dnscache"));
+        Assert.Equal(new[] { "BITS", "UsoSvc" }, SharedServiceHost.ServicesForAutomaticRule(SvchostPath, "BITS, UsoSvc", servicesConfirmed: true));
+    }
+
+    [Fact]
+    public void AutomaticRules_ForOtherPrograms_AreUnchanged()
+    {
+        Assert.Empty(SharedServiceHost.ServicesForAutomaticRule(@"C:\Apps\app.exe", ""));
+        Assert.True(SharedServiceHost.IsServiceHost(@"%SystemRoot%\System32\SVCHOST.EXE"));
+        Assert.False(SharedServiceHost.IsServiceHost(@"C:\Apps\svchost.exe.bak"));
+    }
 }

@@ -36,17 +36,73 @@ public sealed class WindowsRuleClassifierTests
         Assert.False(WindowsRuleClassifier.IsWindowsRule("Kernel helper", "Vendor", "System", "", IsProtected, "Allow", remote));
     }
 
+    // Narrow shapes real built-in rules have: a service, a non-TCP/UDP protocol, specific ports.
+    private static readonly WindowsRuleClassifier.RuleReach SmbPort = new(6, "445", "*");
+    private static readonly WindowsRuleClassifier.RuleReach Icmp = new(58);
+    private static readonly WindowsRuleClassifier.RuleReach Service = new(256, ServiceName: "Dnscache");
+    private static readonly WindowsRuleClassifier.RuleReach Package = new(256, PackageId: "S-1-15-2-1");
+    private static readonly WindowsRuleClassifier.RuleReach Everything = new(256);
+    private static readonly WindowsRuleClassifier.RuleReach AllTcp = new(6, "*", "*");
+
     [Fact]
-    public void BroadKernelAllowRule_WithBuiltInLabel_IsWindowsRule()
+    public void BroadKernelAllowRule_WithBuiltInLabel_IsNotWindowsRule()
     {
-        Assert.True(WindowsRuleClassifier.IsWindowsRule("@FirewallAPI.dll,-28502", "@FirewallAPI.dll,-28502", "System", "", IsProtected, "Allow", "*"));
+        // The label is plain text: any installer can copy it onto "allow System to anywhere".
+        Assert.False(WindowsRuleClassifier.IsWindowsRule("@FirewallAPI.dll,-28502", "@FirewallAPI.dll,-28502", "System", "", IsProtected, "Allow", "*", Everything));
+    }
+
+    [Fact]
+    public void NarrowKernelAllowRule_WithBuiltInLabel_IsWindowsRule()
+    {
+        Assert.True(WindowsRuleClassifier.IsWindowsRule("@FirewallAPI.dll,-28502", "@FirewallAPI.dll,-28502", "System", "", IsProtected, "Allow", "*", SmbPort));
+    }
+
+    [Theory]
+    [InlineData("@FirewallAPI.dll,-1", "")]
+    [InlineData("", "@FirewallAPI.dll,-1")]
+    [InlineData("@{Microsoft.Anything_8wekyb3d8bbwe?ms-resource://x}", "")]
+    [InlineData("", "@{MicrosoftWindows.Fake_cw5n1h2txyewy?ms-resource://x}")]
+    public void ProgramlessAllowForEveryPortAndApp_WithWindowsStyleLabel_IsNotWindowsRule(string name, string grouping)
+    {
+        // An installer's "allow everything" rule dressed up with a Windows-looking name.
+        Assert.False(WindowsRuleClassifier.IsWindowsRule(name, grouping, "", "", IsProtected, "Allow", "*", Everything));
+        Assert.False(WindowsRuleClassifier.IsWindowsRule(name, grouping, "*", "", IsProtected, "Allow", "*", AllTcp));
+    }
+
+    [Fact]
+    public void ResourceLabelThatDoesNotExist_IsNotWindowsRule()
+    {
+        static bool OnlyReal(string reference) => reference == "@FirewallAPI.dll,-28502";
+
+        Assert.False(WindowsRuleClassifier.IsWindowsRule("Rule", "@FirewallAPI.dll,-1", "", "", IsProtected, "Allow", "*", SmbPort, OnlyReal));
+        Assert.True(WindowsRuleClassifier.IsWindowsRule("Rule", "@FirewallAPI.dll,-28502", "", "", IsProtected, "Allow", "*", SmbPort, OnlyReal));
+    }
+
+    [Fact]
+    public void ProgramlessBlockRule_StillNeedsALabel()
+    {
+        Assert.True(WindowsRuleClassifier.IsWindowsRule("Rule", "@FirewallAPI.dll,-28502", "", "", IsProtected, "Block", "*", Everything));
+        Assert.False(WindowsRuleClassifier.IsWindowsRule("Rule", "Vendor", "", "", IsProtected, "Block", "*", Everything));
+    }
+
+    [Fact]
+    public void IsNarrow_FollowsServicePackageProtocolAndPorts()
+    {
+        Assert.True(WindowsRuleClassifier.IsNarrow(SmbPort));
+        Assert.True(WindowsRuleClassifier.IsNarrow(Icmp));
+        Assert.True(WindowsRuleClassifier.IsNarrow(Service));
+        Assert.True(WindowsRuleClassifier.IsNarrow(Package));
+        Assert.False(WindowsRuleClassifier.IsNarrow(Everything));
+        Assert.False(WindowsRuleClassifier.IsNarrow(AllTcp));
+        Assert.False(WindowsRuleClassifier.IsNarrow(default));
     }
 
     [Theory]
     [InlineData("LocalSubnet", true)]
     [InlineData("10.1.2.3", true)]
     [InlineData("172.16.0.0-172.31.255.255", true)]
-    [InlineData("100.64.0.0/10", true)]
+    [InlineData("100.64.0.0/10", false)] // CGNAT: the carrier's network or a VPN overlay, not the LAN
+    [InlineData("100.100.1.1", false)]
     [InlineData("224.0.0.251", true)]
     [InlineData("ff02::1", true)]
     [InlineData("8.8.8.8", false)]
@@ -100,8 +156,8 @@ public sealed class WindowsRuleClassifierTests
     [InlineData(@"@%SystemRoot%\system32\wlansvc.dll,-37378")]
     public void ProgramlessRuleWithSystemResourceGroup_IsWindowsRule(string grouping)
     {
-        Assert.True(WindowsRuleClassifier.IsWindowsRule("Rule", grouping, "", "", IsProtected));
-        Assert.True(WindowsRuleClassifier.IsWindowsRule(grouping, "", "*", "", IsProtected));
+        Assert.True(WindowsRuleClassifier.IsWindowsRule("Rule", grouping, "", "", IsProtected, "Allow", "*", SmbPort));
+        Assert.True(WindowsRuleClassifier.IsWindowsRule(grouping, "", "*", "", IsProtected, "Allow", "*", Icmp));
     }
 
     [Theory]
@@ -112,7 +168,7 @@ public sealed class WindowsRuleClassifierTests
     [InlineData("@FirewallAPI.dll,-notanumber")]
     public void ProgramlessRuleWithMadeUpResourceGroup_IsNotWindowsRule(string grouping)
     {
-        Assert.False(WindowsRuleClassifier.IsWindowsRule("Rule", grouping, "", "", IsProtected));
+        Assert.False(WindowsRuleClassifier.IsWindowsRule("Rule", grouping, "", "", IsProtected, "Allow", "*", SmbPort));
     }
 
     [Theory]
@@ -121,7 +177,7 @@ public sealed class WindowsRuleClassifierTests
     [InlineData("@{VendorGame_abcd1234?ms-resource://VendorGame/Resources/Title}", false)]
     public void PackagedAppRules_FollowThePackageName(string name, bool expected)
     {
-        Assert.Equal(expected, WindowsRuleClassifier.IsWindowsRule(name, "", "", "", IsProtected));
+        Assert.Equal(expected, WindowsRuleClassifier.IsWindowsRule(name, "", "", "", IsProtected, "Allow", "*", Package));
     }
 
     [Fact]
@@ -131,7 +187,17 @@ public sealed class WindowsRuleClassifierTests
         Assert.True(WindowsRuleClassifier.IsWindowsRule(new FirewallRuleChange
         {
             Type = ChangeType.New,
-            Rule = new AdvancedRuleViewModel { Name = "Core rule", Grouping = "@FirewallAPI.dll,-23255" },
+            // Real label (File and Printer Sharing), real module, narrow rule (TCP 445).
+            Rule = new AdvancedRuleViewModel
+            {
+                Name = "Core rule",
+                Grouping = "@FirewallAPI.dll,-28502",
+                Status = "Allow",
+                Protocol = 6,
+                LocalPorts = "445",
+                RemotePorts = "*",
+                RemoteAddresses = "*",
+            },
         }));
     }
 }

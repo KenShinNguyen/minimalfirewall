@@ -504,6 +504,12 @@ namespace MinimalFirewall
 
         private void CreateWildcardButton_Click(object sender, EventArgs e)
         {
+            // A wildcard for svchost only covers the services the user picks.
+            if (!ConfirmServices("allow by wildcard"))
+            {
+                return;
+            }
+
             Result = NotifierResult.CreateWildcard;
             DialogResult = DialogResult.OK;
             Close();

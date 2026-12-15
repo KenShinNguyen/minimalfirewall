@@ -1165,7 +1165,8 @@ namespace MinimalFirewall
             {
                 AppPath = pending.AppPath,
                 ServiceName = pending.ServiceName,
-                Rule = newRule
+                Rule = newRule,
+                ServicesConfirmed = pending.ServicesConfirmed
             };
             _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ApplyWildcardMatch, payload, "Applying wildcard match..."));
 
