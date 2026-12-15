@@ -199,6 +199,91 @@ public sealed class FirewallConfigTransferCoordinatorTests : IDisposable
         Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
     }
 
+    private static bool Validate(AdvancedRuleViewModel rule, out string failureReason) =>
+        FirewallConfigTransferCoordinator.TryDeserializeAndValidate(
+            JsonSerializer.Serialize(
+                new ExportContainer { AdvancedRules = [rule] },
+                ExportContainerJsonContext.Default.ExportContainer),
+            out _,
+            out failureReason);
+
+    private static AdvancedRuleViewModel Rule(int protocol, string localPorts = "*", string remotePorts = "*",
+        string remoteAddresses = "*", string icmp = "") => new()
+    {
+        Name = "Rule",
+        Status = "Allow",
+        Direction = Directions.Outgoing,
+        ApplicationName = @"C:\Program Files\App\app.exe",
+        Protocol = protocol,
+        LocalPorts = localPorts,
+        RemotePorts = remotePorts,
+        LocalAddresses = "*",
+        RemoteAddresses = remoteAddresses,
+        IcmpTypesAndCodes = icmp,
+    };
+
+    [Theory]
+    [InlineData(6, "*", "80-x", "*", "")]
+    [InlineData(6, "70000", "*", "*", "")]
+    [InlineData(6, "*", "443", "not-an-ip", "")]
+    [InlineData(256, "*", "443", "*", "")]
+    [InlineData(1, "*", "443", "*", "")]
+    [InlineData(6, "*", "*", "*", "8:0")]
+    [InlineData(1, "*", "*", "*", "300")]
+    public void TryDeserializeAndValidate_RejectsPortsAddressesAndIcmpThatWindowsWouldRefuse(
+        int protocol, string localPorts, string remotePorts, string remoteAddresses, string icmp)
+    {
+        // Replace deletes the current rules first; such a rule used to fail only after that.
+        Assert.False(Validate(Rule(protocol, localPorts, remotePorts, remoteAddresses, icmp), out string failureReason));
+        Assert.Contains("Advanced rule #1", failureReason);
+    }
+
+    [Theory]
+    [InlineData(6, "RPC", "*", "LocalSubnet,10.0.0.0/255.0.0.0", "")]
+    [InlineData(17, "*", "53,5353-5355", "192.168.1.0/24,fe80::/64", "")]
+    [InlineData(1, "*", "*", "Internet", "8:*,0")]
+    [InlineData(256, "*", "*", "1.1.1.1-1.1.1.9", "")]
+    public void TryDeserializeAndValidate_AcceptsRulesAsWindowsReportsThem(
+        int protocol, string localPorts, string remotePorts, string remoteAddresses, string icmp)
+    {
+        Assert.True(Validate(Rule(protocol, localPorts, remotePorts, remoteAddresses, icmp), out string failureReason), failureReason);
+    }
+
+    [Fact]
+    public void TryDeserializeAndValidate_ChecksWildcardPortsAndAddresses()
+    {
+        string Json(string remotePorts, int protocol) => JsonSerializer.Serialize(
+            new ExportContainer
+            {
+                WildcardRules = [new WildcardRule { FolderPath = @"C:\Apps", Action = "Allow (All)", Protocol = protocol, RemotePorts = remotePorts }]
+            },
+            ExportContainerJsonContext.Default.ExportContainer);
+
+        Assert.False(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(Json("abc", 6), out _, out _));
+        Assert.False(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(Json("443", 1), out _, out _));
+        // Any protocol with ports becomes a TCP and a UDP rule when the wildcard is applied.
+        Assert.True(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(Json("443", 256), out _, out string reason), reason);
+    }
+
+    [Fact]
+    public async Task ReadImportPreview_CountsAllowRulesWithoutAProgram()
+    {
+        var everyApp = Rule(6, remotePorts: "443");
+        everyApp.ApplicationName = string.Empty;
+        var service = Rule(6, remotePorts: "443");
+        service.ApplicationName = string.Empty;
+        service.ServiceName = "Dnscache";
+        string path = Path.Combine(_directory, "backup.json");
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(
+            new ExportContainer { AdvancedRules = [everyApp, service, Rule(6)] },
+            ExportContainerJsonContext.Default.ExportContainer), TestContext.Current.CancellationToken);
+
+        var preview = await new FirewallConfigTransferCoordinator().ReadImportPreviewAsync(path, TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, preview.AllowRuleCount);
+        Assert.Equal(1, preview.AllProgramsAllowRuleCount);
+    }
+
     public void Dispose()
     {
         try

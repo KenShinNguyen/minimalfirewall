@@ -1985,8 +1985,16 @@ namespace MinimalFirewall
             activityLogger.LogChange("Wildcard Definition Removed", rule.FolderPath);
         }
 
-        public void ApplyWildcardMatch(string appPath, string serviceName, WildcardRule rule)
+        public void ApplyWildcardMatch(string appPath, string serviceName, WildcardRule rule, bool servicesConfirmed = false)
         {
+            // Never one rule for all of svchost: only a single known service, or the ones the user picked.
+            if (SharedServiceHost.IsServiceHost(appPath) &&
+                SharedServiceHost.ServicesForAutomaticRule(appPath, serviceName, servicesConfirmed).Count == 0)
+            {
+                activityLogger.LogDebug($"[ApplyWildcardMatch] Refused for shared svchost '{appPath}' (services: '{serviceName}'); no single service was chosen.");
+                return;
+            }
+
             if (!ParseActionString(rule.Action, out Actions parsedAction, out Directions parsedDirection))
             {
                 activityLogger.LogDebug($"[ApplyWildcardMatch] Invalid action string in wildcard rule for {rule.FolderPath}: {rule.Action}");
@@ -2046,18 +2054,19 @@ namespace MinimalFirewall
                 }
             }
 
-            var serviceNames = serviceName.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
-            bool isSvcHost = Path.GetFileName(appPath).Equals("svchost.exe", StringComparison.OrdinalIgnoreCase);
+            var serviceNames = SharedServiceHost.ServicesForAutomaticRule(appPath, serviceName, servicesConfirmed);
+            bool isSvcHost = SharedServiceHost.IsServiceHost(appPath);
             string appNameBase = Path.GetFileNameWithoutExtension(appPath);
 
             List<string?> servicesToCreateRulesFor;
-            if (serviceNames.Length > 0)
+            if (serviceNames.Count > 0)
             {
                 servicesToCreateRulesFor = [.. serviceNames];
             }
             else if (isSvcHost)
             {
-                servicesToCreateRulesFor = ["*"];
+                // Unreachable: refused above.
+                return;
             }
             else
             {

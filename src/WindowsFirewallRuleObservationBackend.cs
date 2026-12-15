@@ -59,9 +59,7 @@ public sealed class WindowsFirewallRuleObservationBackend : IFirewallRuleObserva
                 return null;
             }
 
-            return rule == null
-                ? null
-                : FirewallDataService.CreateAdvancedRuleViewModel(WindowsFirewallRuleQueryBackend.CreateSnapshot(rule));
+            return rule == null ? null : CreateViewModel(rule);
         }
         catch (COMException ex)
         {
@@ -143,7 +141,7 @@ public sealed class WindowsFirewallRuleObservationBackend : IFirewallRuleObserva
                         continue;
                     }
 
-                    rules.Add(FirewallDataService.CreateAdvancedRuleViewModel(WindowsFirewallRuleQueryBackend.CreateSnapshot(rule)));
+                    rules.Add(CreateViewModel(rule));
                 }
                 finally
                 {
@@ -165,6 +163,30 @@ public sealed class WindowsFirewallRuleObservationBackend : IFirewallRuleObserva
         }
 
         return rules;
+    }
+
+    private static AdvancedRuleViewModel CreateViewModel(INetFwRule2 rule)
+    {
+        var vm = FirewallDataService.CreateAdvancedRuleViewModel(WindowsFirewallRuleQueryBackend.CreateSnapshot(rule));
+        vm.LocalAppPackageId = ReadPackageId(rule);
+        return vm;
+    }
+
+    /// <summary>The AppContainer SID a rule is limited to (INetFwRule3, Windows 8+), or empty.</summary>
+    private static string ReadPackageId(INetFwRule2 rule)
+    {
+        try
+        {
+            return rule is INetFwRule3 rule3 ? rule3.LocalAppPackageId ?? string.Empty : string.Empty;
+        }
+        catch (COMException)
+        {
+            return string.Empty;
+        }
+        catch (InvalidCastException)
+        {
+            return string.Empty;
+        }
     }
 
     private static bool IsMfwRule(string? grouping)

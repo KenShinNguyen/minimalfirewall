@@ -114,6 +114,10 @@ public class AdvancedRuleViewModel
     public DateTime? DateAdded { get; set; }
     public string AutoAllowedPublisher { get; set; } = string.Empty;
 
+    /// <summary>App package (AppContainer) SID the rule is limited to; read only for rule review.</summary>
+    [JsonIgnore]
+    public string LocalAppPackageId { get; set; } = string.Empty;
+
     // Checks if all firewall-relevant properties match (Case-Insensitive for strings)
     public bool HasSameSettings(AdvancedRuleViewModel? other)
     {
@@ -307,6 +311,8 @@ public sealed record ApplyWildcardMatchPayload
     public string AppPath { get; init; } = string.Empty;
     public string ServiceName { get; init; } = string.Empty;
     public WildcardRule Rule { get; init; } = new();
+    /// <summary>The user picked the services of a shared svchost in the popup.</summary>
+    public bool ServicesConfirmed { get; init; }
 }
 
 public class FirewallTask

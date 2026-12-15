@@ -14,6 +14,46 @@ namespace MinimalFirewall
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToArray();
 
+        /// <summary>Placeholder the event listener uses when svchost's services could not be read.</summary>
+        public const string UnknownService = "Unknown Service";
+
+        public static bool IsServiceHost(string? appPath)
+        {
+            if (string.IsNullOrWhiteSpace(appPath))
+            {
+                return false;
+            }
+
+            // Windows paths; split by hand so the check behaves the same on every OS.
+            string trimmed = appPath.Trim();
+            string fileName = trimmed[(trimmed.LastIndexOfAny(['\\', '/']) + 1)..];
+            return fileName.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Services an automatic rule (one the user did not decide on in a popup, such as a
+        /// wildcard match) may be created for. For svchost that is exactly one known service, or the
+        /// services the user picked; anything else would open the whole host. Empty = do not create
+        /// a rule automatically. Other programs return their services unchanged.
+        /// </summary>
+        public static IReadOnlyList<string> ServicesForAutomaticRule(string? appPath, string? serviceName, bool servicesConfirmed = false)
+        {
+            var services = SplitServices(serviceName);
+            if (!IsServiceHost(appPath))
+            {
+                return services;
+            }
+
+            if (services.Count == 0 || services.Any(s => s.Equals(UnknownService, StringComparison.OrdinalIgnoreCase) ||
+                                                         s.Equals("Unknown", StringComparison.OrdinalIgnoreCase) ||
+                                                         s == "*"))
+            {
+                return [];
+            }
+
+            return services.Count == 1 || servicesConfirmed ? services : [];
+        }
+
         public static bool HostsSeveralServices(PendingConnectionViewModel pending) =>
             SplitServices(pending.ServiceName).Count > 1;
 

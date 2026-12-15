@@ -394,7 +394,7 @@ namespace MinimalFirewall
                 if (Path.GetFileName(appPath).Equals("svchost.exe", StringComparison.OrdinalIgnoreCase) &&
                     string.IsNullOrEmpty(serviceName))
                 {
-                    serviceName = "Unknown Service";
+                    serviceName = SharedServiceHost.UnknownService;
                 }
 
                 // Ignore Noisy Services
@@ -584,6 +584,15 @@ namespace MinimalFirewall
 
             if (matchingRule.Action.StartsWith("Allow", StringComparison.OrdinalIgnoreCase))
             {
+                // A wildcard that covers svchost must not open every service in the process: with
+                // several (or unknown) services the user picks them in the popup instead.
+                if (SharedServiceHost.IsServiceHost(appPath) &&
+                    SharedServiceHost.ServicesForAutomaticRule(appPath, serviceName).Count == 0)
+                {
+                    _logAction($"[Wildcard] Not applying allow wildcard to shared svchost ({serviceName}); asking the user.");
+                    return false;
+                }
+
                 if (BackgroundTaskService == null)
                 {
                     _logAction($"[Wildcard] Cannot apply match because the background task service is unavailable: {appPath}");
@@ -610,6 +619,14 @@ namespace MinimalFirewall
 
             if (!checkWhitelist && !checkOsTrust)
             {
+                return false;
+            }
+
+            // Auto-allow creates a rule for the whole program. For svchost (signed by Microsoft)
+            // that would open every service it hosts, so svchost always goes to the popup.
+            if (SharedServiceHost.IsServiceHost(appPath))
+            {
+                _logAction($"[AutoAllow] Skipped (shared service host): {appPath}");
                 return false;
             }
 
