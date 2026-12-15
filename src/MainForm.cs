@@ -965,7 +965,8 @@ namespace MinimalFirewall
 
         private void ToggleBlockAllTrayMenuItem_Click(object? sender, EventArgs e)
         {
-            _trayIconController?.SetBlockAllState(_mainViewModel.ToggleBlockAllTraffic());
+            _mainViewModel.ToggleBlockAllTraffic();
+            UpdateBlockAllTrayState();
         }
 
         // Reads the live rules so the tray stays correct after a restart or an external change.
@@ -976,7 +977,7 @@ namespace MinimalFirewall
                 return;
             }
 
-            _trayIconController?.SetBlockAllState(_mainViewModel.IsBlockAllTrafficEnabled());
+            _trayIconController?.SetBlockAllState(_mainViewModel.GetBlockAllTrafficState());
         }
 
         private void SetupAutoRefreshTimer()

@@ -18,6 +18,7 @@ namespace MinimalFirewall
 
         internal const string DefaultToolTip = "Minimal Firewall";
         internal const string BlockAllToolTip = "Minimal Firewall - All traffic blocked";
+        internal const string BlockAllPartialToolTip = "Minimal Firewall - Block All not fully off";
 
         internal ToolStripMenuItem LockdownMenuItem { get; }
         internal ToolStripMenuItem BlockAllMenuItem { get; }
@@ -76,14 +77,28 @@ namespace MinimalFirewall
 
         /// <summary>Shows whether Block All Traffic is on, in the menu check mark and the tooltip.</summary>
         internal void SetBlockAllState(bool active)
+            => SetBlockAllState(active ? BlockAllTrafficState.On : BlockAllTrafficState.Off);
+
+        // Partial shows an indeterminate check: one Block All rule may still block traffic.
+        internal void SetBlockAllState(BlockAllTrafficState state)
         {
             if (_disposed)
             {
                 return;
             }
 
-            BlockAllMenuItem.Checked = active;
-            _notifyIcon.Text = active ? BlockAllToolTip : DefaultToolTip;
+            BlockAllMenuItem.CheckState = state switch
+            {
+                BlockAllTrafficState.On => CheckState.Checked,
+                BlockAllTrafficState.Partial => CheckState.Indeterminate,
+                _ => CheckState.Unchecked,
+            };
+            _notifyIcon.Text = state switch
+            {
+                BlockAllTrafficState.On => BlockAllToolTip,
+                BlockAllTrafficState.Partial => BlockAllPartialToolTip,
+                _ => DefaultToolTip,
+            };
         }
 
         internal void SetVisible(bool visible)

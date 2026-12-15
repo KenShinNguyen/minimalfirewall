@@ -13,6 +13,19 @@ using System.Text.Json;
 
 namespace MinimalFirewall
 {
+    /// <summary>Live state of the two Block All Traffic rules.</summary>
+    public enum BlockAllTrafficState
+    {
+        /// <summary>Neither Block All rule exists.</summary>
+        Off,
+
+        /// <summary>Both Block All rules exist and are active.</summary>
+        On,
+
+        /// <summary>Only one rule is left, or a rule was changed or cannot be read.</summary>
+        Partial
+    }
+
     public partial class FirewallActionsService(
         UserActivityLogger activityLogger,
         FirewallEventListenerService eventListenerService,
@@ -65,6 +78,8 @@ namespace MinimalFirewall
         internal const string KernelRuleName = "Minimal Firewall System - Kernel/Hyper-V";
         internal const string WslRelayRuleName = "Minimal Firewall System - WSL Relay (ICS)";
         internal const string NtpRuleName = "Minimal Firewall System - Time Sync (W32Time)";
+        internal const string DnsClientRuleName = "Minimal Firewall System - DNS Client";
+        internal const string DnsClientTcpRuleName = "Minimal Firewall System - DNS Client (TCP)";
         internal const string Dhcpv6RuleName = "Minimal Firewall System - DHCPv6 Client";
 
         /// <summary>
@@ -959,20 +974,35 @@ namespace MinimalFirewall
         /// Reads the live rules: Block All counts as on only when both rules exist, are enabled
         /// and have the expected shape. A rule that cannot be read counts as off.
         /// </summary>
-        public bool IsBlockAllTrafficEnabled()
-        {
-            bool active =
-                _systemRuleBackend.GetRuleState(BlockAllRuleDefinition(SystemFirewallRuleDirection.Outbound)) == SystemFirewallRuleState.Active &&
-                _systemRuleBackend.GetRuleState(BlockAllRuleDefinition(SystemFirewallRuleDirection.Inbound)) == SystemFirewallRuleState.Active;
+        public bool IsBlockAllTrafficEnabled() => GetBlockAllTrafficState() == BlockAllTrafficState.On;
 
-            _isBlockAllTrafficActive = active;
-            return active;
+        /// <summary>
+        /// Reads the live rules. Off only when neither Block All rule exists; On only when both
+        /// are active; anything else (one rule left, a changed or unreadable rule) is Partial,
+        /// because traffic may still be blocked in one direction.
+        /// </summary>
+        public BlockAllTrafficState GetBlockAllTrafficState()
+        {
+            SystemFirewallRuleState outbound =
+                _systemRuleBackend.GetRuleState(BlockAllRuleDefinition(SystemFirewallRuleDirection.Outbound));
+            SystemFirewallRuleState inbound =
+                _systemRuleBackend.GetRuleState(BlockAllRuleDefinition(SystemFirewallRuleDirection.Inbound));
+
+            BlockAllTrafficState state =
+                outbound == SystemFirewallRuleState.Active && inbound == SystemFirewallRuleState.Active
+                    ? BlockAllTrafficState.On
+                    : outbound == SystemFirewallRuleState.Missing && inbound == SystemFirewallRuleState.Missing
+                        ? BlockAllTrafficState.Off
+                        : BlockAllTrafficState.Partial;
+
+            _isBlockAllTrafficActive = state == BlockAllTrafficState.On;
+            return state;
         }
 
         /// <summary>
         /// Turns Block All Traffic on or off. Returns true when the firewall ends up in the
         /// requested state. A failed enable removes any rule it created, so the user is never
-        /// left with half of the block in place.
+        /// left with half of the block in place. A disable succeeds only when both rules are gone.
         /// </summary>
         public bool SetBlockAllTraffic(bool enable)
         {
@@ -980,7 +1010,8 @@ namespace MinimalFirewall
                 ManageBlockAllRule(SystemFirewallRuleDirection.Outbound, enable) &
                 ManageBlockAllRule(SystemFirewallRuleDirection.Inbound, enable);
 
-            bool reachedState = applied && IsBlockAllTrafficEnabled() == enable;
+            BlockAllTrafficState expected = enable ? BlockAllTrafficState.On : BlockAllTrafficState.Off;
+            bool reachedState = applied && GetBlockAllTrafficState() == expected;
             if (reachedState)
             {
                 activityLogger.LogChange("Block All Traffic", enable ? "Enabled" : "Disabled");
@@ -991,7 +1022,7 @@ namespace MinimalFirewall
             {
                 ManageBlockAllRule(SystemFirewallRuleDirection.Outbound, enable: false);
                 ManageBlockAllRule(SystemFirewallRuleDirection.Inbound, enable: false);
-                IsBlockAllTrafficEnabled();
+                GetBlockAllTrafficState();
             }
 
             ShowBlockAllMessage(
@@ -1224,18 +1255,37 @@ namespace MinimalFirewall
         protected virtual void PrepareLockdownPrerequisites(bool enableLockdown)
         {
             bool wslSupport = _wslSupportEnabled;
-            if (!ManageCryptoServiceRule(enableLockdown) ||
-                !ManageDhcpClientRule(enableLockdown) ||
-                !ManageDhcpv6ClientRule(enableLockdown) ||
-                !ManageNetworkStatusRule(enableLockdown) ||
-                !ManageTimeSyncRule(enableLockdown) ||
-                !ManageDnsClientRules(enableLockdown) ||
-                !ManageKernelRule(enableLockdown, wslSupport) ||
-                !ManageWslRelayRule(enableLockdown && wslSupport) ||
-                !ManageSmbInternetBlockRule(enableLockdown))
+            // Every step runs even after one fails: a rule that could not be created must not
+            // stop DHCP or DNS from being created, and a failed removal must not leave the
+            // other rules behind.
+            var steps = new (string Name, Func<bool> Apply)[]
+            {
+                (CryptoRuleName, () => ManageCryptoServiceRule(enableLockdown)),
+                (DhcpRuleName, () => ManageDhcpClientRule(enableLockdown)),
+                (Dhcpv6RuleName, () => ManageDhcpv6ClientRule(enableLockdown)),
+                (NcsiRuleName, () => ManageNetworkStatusRule(enableLockdown)),
+                (NtpRuleName, () => ManageTimeSyncRule(enableLockdown)),
+                (DnsClientRuleName, () => ManageDnsClientRules(enableLockdown)),
+                (KernelRuleName, () => ManageKernelRule(enableLockdown, wslSupport)),
+                (WslRelayRuleName, () => ManageWslRelayRule(enableLockdown && wslSupport)),
+                (SmbInternetBlockRuleName, () => ManageSmbInternetBlockRule(enableLockdown)),
+            };
+
+            var failed = new List<string>();
+            foreach (var (name, apply) in steps)
+            {
+                if (!apply())
+                {
+                    failed.Add(name);
+                }
+            }
+
+            if (failed.Count > 0)
             {
                 throw new InvalidOperationException(
-                    "One or more system firewall rules could not be prepared for the requested Lockdown state.");
+                    "These system firewall rules could not be " +
+                    (enableLockdown ? "created or updated" : "removed") +
+                    " for the requested Lockdown state:\n- " + string.Join("\n- ", failed));
             }
         }
 
@@ -1296,27 +1346,26 @@ namespace MinimalFirewall
         // DNS Client (Dnscache). Every program depends on it, so it is part of the core set.
         private bool ManageDnsClientRules(bool enable)
         {
-            if (!ManageSystemRule(
-                "Minimal Firewall System - DNS Client",
+            bool udp = ManageSystemRule(
+                DnsClientRuleName,
                 "Allows Windows to resolve domain names. Essential for network connectivity in Lockdown Mode.",
                 SvchostPath,
                 "Dnscache",
                 SystemFirewallRuleProtocol.Udp,
                 "53", "*",
-                enable))
-            {
-                return false;
-            }
+                enable);
 
             // TCP for DoH (443), DoT (853), and TCP/53 fallback
-            return ManageSystemRule(
-                "Minimal Firewall System - DNS Client (TCP)",
+            bool tcp = ManageSystemRule(
+                DnsClientTcpRuleName,
                 "Allows the DNS Client (Dnscache) to use DNS-over-HTTPS, DNS-over-TLS, and TCP DNS fallback.",
                 SvchostPath,
                 "Dnscache",
                 SystemFirewallRuleProtocol.Tcp,
                 "53,443,853", "*",
                 enable);
+
+            return udp && tcp;
         }
 
         /// <summary>
