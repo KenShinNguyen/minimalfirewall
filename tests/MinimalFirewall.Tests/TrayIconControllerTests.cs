@@ -171,6 +171,18 @@ public sealed class TrayIconControllerTests
     }
 
     [Fact]
+    public void SetBlockAllState_Partial_ShowsIndeterminateCheckAndWarningTooltip()
+    {
+        using var notifyIcon = new NotifyIcon();
+        using var controller = CreateController(notifyIcon);
+
+        controller.SetBlockAllState(BlockAllTrafficState.Partial);
+
+        Assert.Equal(CheckState.Indeterminate, controller.BlockAllMenuItem.CheckState);
+        Assert.Equal(TrayIconController.BlockAllPartialToolTip, notifyIcon.Text);
+    }
+
+    [Fact]
     public void Dispose_HidesNotifyIconAndDetachesContextMenu()
     {
         using var notifyIcon = new NotifyIcon();

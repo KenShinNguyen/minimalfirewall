@@ -571,6 +571,8 @@ namespace MinimalFirewall
 
         public bool IsBlockAllTrafficEnabled() => _actionsService.IsBlockAllTrafficEnabled();
 
+        public BlockAllTrafficState GetBlockAllTrafficState() => _actionsService.GetBlockAllTrafficState();
+
         /// <summary>Flips Block All Traffic from its live state. Returns the resulting state.</summary>
         public bool ToggleBlockAllTraffic()
         {

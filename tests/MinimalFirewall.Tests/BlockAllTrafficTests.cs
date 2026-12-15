@@ -92,6 +92,48 @@ public sealed class BlockAllTrafficTests
     }
 
     [Fact]
+    public void OnlyOneRulePresent_IsReportedAsPartial()
+    {
+        var backend = new StatefulSystemRuleBackend();
+        var service = new TestableService(backend);
+        backend.Rules[FirewallActionsService.BlockAllInboundRuleName] =
+            FirewallActionsService.BlockAllRuleDefinition(SystemFirewallRuleDirection.Inbound);
+
+        Assert.Equal(BlockAllTrafficState.Partial, service.GetBlockAllTrafficState());
+        Assert.False(service.IsBlockAllTrafficActive);
+    }
+
+    [Fact]
+    public void States_OffWithNoRules_OnWithBoth_PartialWhenUnreadable()
+    {
+        var backend = new StatefulSystemRuleBackend();
+        var service = new TestableService(backend);
+        Assert.Equal(BlockAllTrafficState.Off, service.GetBlockAllTrafficState());
+
+        service.SetBlockAllTraffic(true);
+        Assert.Equal(BlockAllTrafficState.On, service.GetBlockAllTrafficState());
+
+        backend.ForcedState = SystemFirewallRuleState.Unknown;
+        Assert.Equal(BlockAllTrafficState.Partial, service.GetBlockAllTrafficState());
+    }
+
+    [Fact]
+    public void DisableThatLeavesOneRuleBehind_IsReportedAsFailure()
+    {
+        var backend = new StatefulSystemRuleBackend();
+        var service = new TestableService(backend);
+        service.SetBlockAllTraffic(true);
+        // The backend reports success but the rule is still there.
+        backend.SilentlyKeepOnRemove = FirewallActionsService.BlockAllOutboundRuleName;
+
+        Assert.False(service.SetBlockAllTraffic(false));
+
+        Assert.Equal(BlockAllTrafficState.Partial, service.GetBlockAllTrafficState());
+        Assert.Single(service.Messages);
+        Assert.Contains("could not be fully disabled", service.Messages[0]);
+    }
+
+    [Fact]
     public void MismatchedOrUnreadableRules_AreNotReportedAsActive()
     {
         var backend = new StatefulSystemRuleBackend { ForcedState = SystemFirewallRuleState.Mismatched };
@@ -137,6 +179,7 @@ public sealed class BlockAllTrafficTests
 
         public string? FailEnsureFor { get; set; }
         public string? FailRemoveFor { get; set; }
+        public string? SilentlyKeepOnRemove { get; set; }
         public SystemFirewallRuleState? ForcedState { get; set; }
 
         public SystemFirewallRuleOperationResult EnsureRule(SystemFirewallRuleDefinition definition)
@@ -157,7 +200,11 @@ public sealed class BlockAllTrafficTests
                 return SystemFirewallRuleOperationResult.Failure("Simulated delete failure.");
             }
 
-            Rules.Remove(ruleName);
+            if (!string.Equals(ruleName, SilentlyKeepOnRemove, StringComparison.OrdinalIgnoreCase))
+            {
+                Rules.Remove(ruleName);
+            }
+
             return SystemFirewallRuleOperationResult.Success();
         }
 

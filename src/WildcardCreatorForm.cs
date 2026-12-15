@@ -169,18 +169,7 @@ namespace MinimalFirewall
                 blockRadio.Checked = true;
             }
 
-            if (rule.Action.Contains("Inbound", StringComparison.OrdinalIgnoreCase))
-            {
-                directionCombo.SelectedItem = "Inbound";
-            }
-            else if (rule.Action.Contains("All", StringComparison.OrdinalIgnoreCase))
-            {
-                directionCombo.SelectedItem = "All";
-            }
-            else
-            {
-                directionCombo.SelectedItem = "Outbound";
-            }
+            directionCombo.SelectedItem = DirectionLabelFor(rule.Action);
 
             switch (rule.Protocol)
             {
@@ -327,6 +316,23 @@ namespace MinimalFirewall
                     errorProvider1.SetError(textBox, string.Empty);
                 }
             }
+        }
+
+        // "Allow (Outbound)" contains "All", so the direction is read with the shared parser,
+        // which only treats "(All)" as both directions.
+        internal static string DirectionLabelFor(string? action)
+        {
+            if (!FirewallActionsService.ParseActionString(action ?? string.Empty, out _, out Directions direction))
+            {
+                return "Outbound";
+            }
+
+            return direction switch
+            {
+                Directions.Incoming | Directions.Outgoing => "All",
+                Directions.Incoming => "Inbound",
+                _ => "Outbound",
+            };
         }
     }
 }
