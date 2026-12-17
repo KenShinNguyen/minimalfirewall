@@ -766,25 +766,52 @@ namespace MinimalFirewall
 
 
 
-        // System rules this session put in place, so the Lockdown check can confirm they are live.
-        private readonly ConcurrentDictionary<string, SystemFirewallRuleDefinition> _ensuredSystemRules = new(StringComparer.OrdinalIgnoreCase);
+        // Lockdown rules whose last create/update failed in this session. A rule that could not
+        // be put in place is reported even when its live state cannot be read.
+        private readonly ConcurrentDictionary<string, byte> _failedSystemRules = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
-        /// Names of the Lockdown system rules that are missing, disabled or changed in the live
-        /// firewall. Rules whose state cannot be read are not reported.
+        /// The allow rules Windows needs to stay online in Lockdown, for the current WSL setting:
+        /// certificate checks, DHCP, DHCPv6, network status, time, DNS (UDP and TCP), the kernel
+        /// rule and, with WSL support on, the ICS relay. Block rules are left out: their absence
+        /// cannot take Windows offline.
+        /// </summary>
+        internal static IReadOnlyList<SystemFirewallRuleDefinition> RequiredLockdownAllowRules(bool wslSupport)
+        {
+            var rules = new List<SystemFirewallRuleDefinition>
+            {
+                CryptoRuleDefinition(),
+                DhcpRuleDefinition(),
+                Dhcpv6RuleDefinition(),
+                NetworkStatusRuleDefinition(),
+                TimeSyncRuleDefinition(),
+                DnsClientUdpRuleDefinition(),
+                DnsClientTcpRuleDefinition(),
+                KernelRuleDefinition(wslSupport),
+            };
+            if (wslSupport)
+            {
+                rules.Add(WslRelayRuleDefinition());
+            }
+
+            return rules;
+        }
+
+        /// <summary>
+        /// Names of the required Lockdown allow rules that are missing, disabled or changed in the
+        /// live firewall, or that could not be created in this session. Every required rule is
+        /// checked, not only the ones created successfully, so a DHCP or DNS rule that failed to
+        /// be created is reported rather than silently skipped.
         /// </summary>
         public IReadOnlyList<string> FindInactiveLockdownRules()
         {
             var inactive = new List<string>();
-            foreach (var definition in _ensuredSystemRules.Values.OrderBy(rule => rule.Name, StringComparer.OrdinalIgnoreCase))
+            foreach (var definition in RequiredLockdownAllowRules(_wslSupportEnabled))
             {
-                if (definition.Action != SystemFirewallRuleAction.Allow)
-                {
-                    continue; // only allow rules keep Windows online
-                }
-
                 var state = _systemRuleBackend.GetRuleState(definition);
-                if (state is SystemFirewallRuleState.Missing or SystemFirewallRuleState.Mismatched)
+                bool failedToCreate = _failedSystemRules.ContainsKey(definition.Name);
+                if (state is SystemFirewallRuleState.Missing or SystemFirewallRuleState.Mismatched ||
+                    (failedToCreate && state != SystemFirewallRuleState.Active))
                 {
                     inactive.Add(definition.Name);
                 }
@@ -793,11 +820,44 @@ namespace MinimalFirewall
             return inactive;
         }
 
-        /// <summary>Lockdown allow rules whose live state could not be read.</summary>
+        /// <summary>Required Lockdown allow rules whose live state could not be read (and that did not fail to be created).</summary>
         public int CountUnverifiableLockdownRules() =>
-            _ensuredSystemRules.Values.Count(definition =>
-                definition.Action == SystemFirewallRuleAction.Allow &&
+            RequiredLockdownAllowRules(_wslSupportEnabled).Count(definition =>
+                !_failedSystemRules.ContainsKey(definition.Name) &&
                 _systemRuleBackend.GetRuleState(definition) == SystemFirewallRuleState.Unknown);
+
+        private bool ManageSystemRule(SystemFirewallRuleDefinition definition, bool enable)
+            => ManageSystemRule(
+                definition.Name,
+                definition.Description,
+                definition.ApplicationName,
+                definition.ServiceName,
+                definition.Protocol,
+                definition.RemotePorts,
+                definition.LocalPorts,
+                enable,
+                definition.Direction,
+                definition.Action,
+                definition.RemoteAddresses);
+
+        private static SystemFirewallRuleDefinition ServiceAllowRule(
+            string name,
+            string description,
+            string serviceName,
+            SystemFirewallRuleProtocol protocol,
+            string remotePorts,
+            string localPorts)
+            => new(
+                name,
+                description,
+                SvchostPath,
+                serviceName,
+                SystemFirewallRuleDirection.Outbound,
+                SystemFirewallRuleAction.Allow,
+                protocol,
+                remotePorts,
+                localPorts,
+                Enabled: true);
 
         // Consolidated helper for System Rules (Crypto/DHCP)
         protected bool ManageSystemRule(
@@ -830,16 +890,13 @@ namespace MinimalFirewall
                 ? _systemRuleBackend.EnsureRule(definition)
                 : _systemRuleBackend.RemoveRule(ruleName);
 
-            if (result.Succeeded)
+            if (result.Succeeded || !enable)
             {
-                if (enable)
-                {
-                    _ensuredSystemRules[ruleName] = definition;
-                }
-                else
-                {
-                    _ensuredSystemRules.TryRemove(ruleName, out _);
-                }
+                _failedSystemRules.TryRemove(ruleName, out _);
+            }
+            else
+            {
+                _failedSystemRules[ruleName] = 0;
             }
 
             if (!result.Succeeded)
@@ -857,77 +914,67 @@ namespace MinimalFirewall
             return true;
         }
 
-        private bool ManageCryptoServiceRule(bool enable)
-        {
-            return ManageSystemRule(
+        internal static SystemFirewallRuleDefinition CryptoRuleDefinition()
+            => ServiceAllowRule(
                 CryptoRuleName,
                 "Allows Windows to check for certificate revocation online. Essential for the 'auto-allow trusted' feature in Lockdown Mode.",
-                SvchostPath,
                 "CryptSvc",
                 SystemFirewallRuleProtocol.Tcp,
                 "80,443", // Remote
-                "*",      // Local
-                enable);
-        }
+                "*");     // Local
 
-        private bool ManageDhcpClientRule(bool enable)
-        {
-            return ManageSystemRule(
+        private bool ManageCryptoServiceRule(bool enable) => ManageSystemRule(CryptoRuleDefinition(), enable);
+
+        internal static SystemFirewallRuleDefinition DhcpRuleDefinition()
+            => ServiceAllowRule(
                 DhcpRuleName,
                 "Allows the DHCP Client (Dhcp) service to get an IP address from your router. Essential for network connectivity in Lockdown Mode.",
-                SvchostPath,
                 "Dhcp",
                 SystemFirewallRuleProtocol.Udp,
                 "67",  // Remote
-                "68",  // Local
-                enable);
-        }
+                "68"); // Local
+
+        private bool ManageDhcpClientRule(bool enable) => ManageSystemRule(DhcpRuleDefinition(), enable);
+
+        // DHCPv6 (UDP 546 -> 547) is served by the same Dhcp service on current Windows. IPv6-only
+        // or dual-stack networks need it for addresses and DNS servers.
+        internal static SystemFirewallRuleDefinition Dhcpv6RuleDefinition()
+            => ServiceAllowRule(
+                Dhcpv6RuleName,
+                "Allows the DHCP Client (Dhcp) service to get IPv6 settings (DHCPv6). Needed on IPv6 networks in Lockdown Mode.",
+                "Dhcp",
+                SystemFirewallRuleProtocol.Udp,
+                "547",  // Remote
+                "546"); // Local
+
+        private bool ManageDhcpv6ClientRule(bool enable) => ManageSystemRule(Dhcpv6RuleDefinition(), enable);
+
+        // Windows Time keeps the clock right. A drifting clock breaks TLS certificate checks and
+        // sign-ins over time, so Lockdown must not cut it off.
+        internal static SystemFirewallRuleDefinition TimeSyncRuleDefinition()
+            => ServiceAllowRule(
+                NtpRuleName,
+                "Allows Windows Time (W32Time) to synchronize the clock (NTP, UDP 123). A wrong clock breaks HTTPS certificate checks.",
+                "W32Time",
+                SystemFirewallRuleProtocol.Udp,
+                "123", // Remote
+                "*");  // Local
+
+        private bool ManageTimeSyncRule(bool enable) => ManageSystemRule(TimeSyncRuleDefinition(), enable);
 
         // Windows decides "Internet access" vs "No Internet" by an HTTP probe sent from the
         // Network Location Awareness service. Without this rule, Lockdown makes Windows report
         // no network after every restart, and apps that trust that status refuse to go online.
-        // DHCPv6 (UDP 546 -> 547) is served by the same Dhcp service on current Windows. IPv6-only
-        // or dual-stack networks need it for addresses and DNS servers.
-        private bool ManageDhcpv6ClientRule(bool enable)
-        {
-            return ManageSystemRule(
-                Dhcpv6RuleName,
-                "Allows the DHCP Client (Dhcp) service to get IPv6 settings (DHCPv6). Needed on IPv6 networks in Lockdown Mode.",
-                SvchostPath,
-                "Dhcp",
-                SystemFirewallRuleProtocol.Udp,
-                "547", // Remote
-                "546", // Local
-                enable);
-        }
-
-        // Windows Time keeps the clock right. A drifting clock breaks TLS certificate checks and
-        // sign-ins over time, so Lockdown must not cut it off.
-        private bool ManageTimeSyncRule(bool enable)
-        {
-            return ManageSystemRule(
-                NtpRuleName,
-                "Allows Windows Time (W32Time) to synchronize the clock (NTP, UDP 123). A wrong clock breaks HTTPS certificate checks.",
-                SvchostPath,
-                "W32Time",
-                SystemFirewallRuleProtocol.Udp,
-                "123", // Remote
-                "*",   // Local
-                enable);
-        }
-
-        private bool ManageNetworkStatusRule(bool enable)
-        {
-            return ManageSystemRule(
+        internal static SystemFirewallRuleDefinition NetworkStatusRuleDefinition()
+            => ServiceAllowRule(
                 NcsiRuleName,
                 "Allows Windows Network Location Awareness (NlaSvc) to check Internet connectivity. Without it Windows reports 'No Internet' in Lockdown Mode.",
-                SvchostPath,
                 "NlaSvc",
                 SystemFirewallRuleProtocol.Tcp,
                 "80,443", // Remote
-                "*",      // Local
-                enable);
-        }
+                "*");     // Local
+
+        private bool ManageNetworkStatusRule(bool enable) => ManageSystemRule(NetworkStatusRuleDefinition(), enable);
 
         /// <summary>
         /// Re-applies the system rules Lockdown depends on. Called at startup when Lockdown is
@@ -1000,6 +1047,19 @@ namespace MinimalFirewall
         }
 
         /// <summary>
+        /// The tray click. Only a clean Off turns Block All on. When one rule is left over
+        /// (Partial, the greyed check mark) the click removes what is left, so it can never add
+        /// the missing direction and cut the network off completely. Returns the state read back
+        /// from the firewall afterwards.
+        /// </summary>
+        public BlockAllTrafficState ToggleBlockAllTraffic()
+        {
+            bool enable = GetBlockAllTrafficState() == BlockAllTrafficState.Off;
+            SetBlockAllTraffic(enable);
+            return GetBlockAllTrafficState();
+        }
+
+        /// <summary>
         /// Turns Block All Traffic on or off. Returns true when the firewall ends up in the
         /// requested state. A failed enable removes any rule it created, so the user is never
         /// left with half of the block in place. A disable succeeds only when both rules are gone.
@@ -1034,20 +1094,7 @@ namespace MinimalFirewall
         }
 
         private bool ManageBlockAllRule(SystemFirewallRuleDirection direction, bool enable)
-        {
-            SystemFirewallRuleDefinition definition = BlockAllRuleDefinition(direction);
-            return ManageSystemRule(
-                definition.Name,
-                definition.Description,
-                definition.ApplicationName,
-                definition.ServiceName,
-                definition.Protocol,
-                definition.RemotePorts,
-                definition.LocalPorts,
-                enable,
-                definition.Direction,
-                definition.Action);
-        }
+            => ManageSystemRule(BlockAllRuleDefinition(direction), enable);
 
         internal static bool IsBlockAllRuleName(string? name)
             => string.Equals(name, BlockAllOutboundRuleName, StringComparison.OrdinalIgnoreCase) ||
@@ -1344,27 +1391,27 @@ namespace MinimalFirewall
         }
 
         // DNS Client (Dnscache). Every program depends on it, so it is part of the core set.
-        private bool ManageDnsClientRules(bool enable)
-        {
-            bool udp = ManageSystemRule(
+        internal static SystemFirewallRuleDefinition DnsClientUdpRuleDefinition()
+            => ServiceAllowRule(
                 DnsClientRuleName,
                 "Allows Windows to resolve domain names. Essential for network connectivity in Lockdown Mode.",
-                SvchostPath,
                 "Dnscache",
                 SystemFirewallRuleProtocol.Udp,
-                "53", "*",
-                enable);
+                "53", "*");
 
-            // TCP for DoH (443), DoT (853), and TCP/53 fallback
-            bool tcp = ManageSystemRule(
+        // TCP for DoH (443), DoT (853), and TCP/53 fallback
+        internal static SystemFirewallRuleDefinition DnsClientTcpRuleDefinition()
+            => ServiceAllowRule(
                 DnsClientTcpRuleName,
                 "Allows the DNS Client (Dnscache) to use DNS-over-HTTPS, DNS-over-TLS, and TCP DNS fallback.",
-                SvchostPath,
                 "Dnscache",
                 SystemFirewallRuleProtocol.Tcp,
-                "53,443,853", "*",
-                enable);
+                "53,443,853", "*");
 
+        private bool ManageDnsClientRules(bool enable)
+        {
+            bool udp = ManageSystemRule(DnsClientUdpRuleDefinition(), enable);
+            bool tcp = ManageSystemRule(DnsClientTcpRuleDefinition(), enable);
             return udp && tcp;
         }
 
@@ -1390,33 +1437,19 @@ namespace MinimalFirewall
                 RemoteAddresses: wslSupport ? "*" : "LocalSubnet");
 
         private bool ManageKernelRule(bool enable, bool wslSupport)
-        {
-            var definition = KernelRuleDefinition(wslSupport);
-            return ManageSystemRule(
-                definition.Name,
-                definition.Description,
-                definition.ApplicationName,
-                definition.ServiceName,
-                definition.Protocol,
-                definition.RemotePorts,
-                definition.LocalPorts,
-                enable,
-                remoteAddresses: definition.RemoteAddresses);
-        }
+            => ManageSystemRule(KernelRuleDefinition(wslSupport), enable);
 
         // Internet Connection Sharing relays WSL2/Hyper-V traffic. Only needed with WSL support on;
         // otherwise the rule is removed so SharedAccess gets no blanket allow.
-        private bool ManageWslRelayRule(bool enable)
-        {
-            return ManageSystemRule(
+        internal static SystemFirewallRuleDefinition WslRelayRuleDefinition()
+            => ServiceAllowRule(
                 WslRelayRuleName,
                 "Allows Internet Connection Sharing for WSL2/Hyper-V.",
-                SvchostPath,
                 "SharedAccess",
                 SystemFirewallRuleProtocol.Any,
-                "*", "*",
-                enable);
-        }
+                "*", "*");
+
+        private bool ManageWslRelayRule(bool enable) => ManageSystemRule(WslRelayRuleDefinition(), enable);
 
         /// <summary>
         /// Blocks SMB and NetBIOS session traffic (TCP 445/139) to public addresses. A link such as
@@ -1438,21 +1471,7 @@ namespace MinimalFirewall
                 RemoteAddresses: InternetRemoteAddresses);
 
         private bool ManageSmbInternetBlockRule(bool enable)
-        {
-            var definition = SmbInternetBlockRuleDefinition();
-            return ManageSystemRule(
-                definition.Name,
-                definition.Description,
-                definition.ApplicationName,
-                definition.ServiceName,
-                definition.Protocol,
-                definition.RemotePorts,
-                definition.LocalPorts,
-                enable,
-                definition.Direction,
-                definition.Action,
-                definition.RemoteAddresses);
-        }
+            => ManageSystemRule(SmbInternetBlockRuleDefinition(), enable);
 
         public void ProcessPendingConnection(PendingConnectionViewModel pending, string decision, TimeSpan duration = default, bool trustPublisher = false)
         {

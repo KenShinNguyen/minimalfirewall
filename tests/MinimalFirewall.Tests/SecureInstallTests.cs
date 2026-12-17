@@ -88,8 +88,62 @@ public sealed class SecureInstallTests : IDisposable
         var result = Run(checkData: _ => LocationSecurityResult.Insecure("Users can add or replace files in it."));
 
         Assert.False(result.Succeeded);
-        Assert.Contains("Delete that folder", result.Message);
+        Assert.Contains("Do not delete that folder", result.Message);
+        Assert.False(File.Exists(Path.Combine(_installDir, "Minimal.Firewall.exe")));
         Assert.False(File.Exists(Path.Combine(_dataDir, "wildcard_rules.json")));
+    }
+
+    [Fact]
+    public void Install_UnprotectedDataFolder_LeavesTheInstalledExecutableAlone()
+    {
+        Directory.CreateDirectory(_installDir);
+        string installedExe = Path.Combine(_installDir, "Minimal.Firewall.exe");
+        File.WriteAllText(installedExe, "old-exe");
+        Directory.CreateDirectory(_dataDir);
+        File.WriteAllText(Path.Combine(_dataDir, "rules-i-care-about.json"), "keep");
+
+        var result = Run(checkData: _ => LocationSecurityResult.Insecure("Users can add or replace files in it."));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("old-exe", File.ReadAllText(installedExe));
+        Assert.False(File.Exists(installedExe + ".new"));
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(_dataDir, "rules-i-care-about.json")));
+    }
+
+    [Fact]
+    public void Install_FailingAfterTheSwap_RestoresThePreviousExecutableAndRemovesCopiedFiles()
+    {
+        Directory.CreateDirectory(_installDir);
+        string installedExe = Path.Combine(_installDir, "Minimal.Firewall.exe");
+        File.WriteAllText(installedExe, "old-exe");
+
+        // Staging passes; the final check on the installed path fails.
+        var result = Run(checkExe: path => path.EndsWith(".new", StringComparison.Ordinal)
+            ? LocationSecurityResult.Secure
+            : LocationSecurityResult.Insecure("Users can modify it."));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("old-exe", File.ReadAllText(installedExe));
+        Assert.False(File.Exists(installedExe + ".bak"));
+        Assert.False(File.Exists(Path.Combine(_dataDir, "settings.json")));
+        Assert.Empty(Directory.GetFiles(_dataDir, "*.installing"));
+        // The folder itself is never deleted.
+        Assert.True(Directory.Exists(_dataDir));
+    }
+
+    [Fact]
+    public void Install_OverAnOlderCopy_ReplacesItAndLeavesNoBackupOrStagingFiles()
+    {
+        Directory.CreateDirectory(_installDir);
+        string installedExe = Path.Combine(_installDir, "Minimal.Firewall.exe");
+        File.WriteAllText(installedExe, "old-exe");
+
+        var result = Run();
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal("exe-bytes", File.ReadAllText(installedExe));
+        Assert.Equal(new[] { installedExe }, Directory.GetFiles(_installDir));
+        Assert.Empty(Directory.GetFiles(_dataDir, "*.installing"));
     }
 
     [Fact]

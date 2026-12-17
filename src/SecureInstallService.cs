@@ -38,6 +38,16 @@ namespace MinimalFirewall
                 carryOverAutoAllowEntries,
                 directory => SecureLocationInspector.CheckDirectory(directory));
 
+        /// <summary>
+        /// Order matters: everything that can fail is checked and staged before anything that is
+        /// already installed changes. (1) the install folder's permissions are checked; (2) the
+        /// executable is copied to a staging file next to the target and its bytes and permissions
+        /// verified; (3) the data folder's permissions are checked and configuration files are
+        /// staged and verified the same way;
+        /// (4) only then is an existing executable backed up and replaced, and the staged files
+        /// moved into place. A failure in step 4 puts the previous executable back and removes the
+        /// files this run added. The protected data folder itself is never deleted.
+        /// </summary>
         internal static SecureInstallResult Install(
             string currentExePath,
             string currentConfigRoot,
@@ -51,11 +61,17 @@ namespace MinimalFirewall
             bool carryOverAutoAllowEntries = true,
             Func<string, LocationSecurityResult>? checkInstallDirectory = null)
         {
-            string? staging = null;
+            var staged = new List<(string Staging, string Target)>();
+            var committed = new List<string>();
+            string? exeStaging = null;
+            string? exeBackup = null;
+            string? targetExe = null;
+            bool exeReplaced = false;
+            bool succeeded = false;
             try
             {
-                // 1. Executable. Program Files is admin-only, and a new folder inherits that. The
-                // folder is checked before anything is written into it, and the exe afterwards.
+                // 1. Permissions. Program Files is admin-only, and a new folder inherits that. The
+                // folder is checked before anything is written into it.
                 Directory.CreateDirectory(installDirectory);
                 var folderCheck = (checkInstallDirectory ?? checkDataDirectory)(installDirectory);
                 if (!folderCheck.IsSecure)
@@ -64,34 +80,42 @@ namespace MinimalFirewall
                         $"{installDirectory} is not protected, so nothing was installed there.\n\n{folderCheck.Problem}");
                 }
 
-                string targetExe = Path.Combine(installDirectory, Path.GetFileName(currentExePath));
-                if (!PathsEqual(currentExePath, targetExe))
+                // 2. Stage and verify the executable without touching an installed copy.
+                targetExe = Path.Combine(installDirectory, Path.GetFileName(currentExePath));
+                bool sameExe = PathsEqual(currentExePath, targetExe);
+                if (!sameExe)
                 {
-                    staging = targetExe + ".new";
-                    File.Copy(currentExePath, staging, overwrite: true);
-                    File.Move(staging, targetExe, overwrite: true);
-                    staging = null;
+                    exeStaging = targetExe + ".new";
+                    File.Copy(currentExePath, exeStaging, overwrite: true);
+                    if (!SameContent(currentExePath, exeStaging))
+                    {
+                        return new SecureInstallResult(false, null,
+                            "The copied executable does not match the original, so nothing was installed.");
+                    }
+
+                    var stagingCheck = checkExecutable(exeStaging);
+                    if (!stagingCheck.IsSecure)
+                    {
+                        return new SecureInstallResult(false, null,
+                            $"{installDirectory} is not protected, so the installed copy would not be safe either. Nothing was installed.\n\n{stagingCheck.Problem}");
+                    }
                 }
 
-                var exeCheck = checkExecutable(targetExe);
-                if (!exeCheck.IsSecure)
-                {
-                    return new SecureInstallResult(false, null,
-                        $"{installDirectory} is not protected, so the installed copy would not be safe either.\n\n{exeCheck.Problem}");
-                }
-
-                // 2. Configuration. A folder that already exists is only reused when it is protected;
-                // one created by someone else may hold planted files.
+                // The data folder is checked before anything is staged in it. A folder that
+                // already exists is only reused when it is protected; one created by someone else
+                // may hold planted files.
                 bool created = createAdminOnlyDirectory(dataDirectory);
                 var dataCheck = checkDataDirectory(dataDirectory);
                 if (!dataCheck.IsSecure)
                 {
                     return new SecureInstallResult(false, null,
-                        $"{dataDirectory} already exists and other programs can change it. Delete that folder and try again.\n\n{dataCheck.Problem}");
+                        $"Other programs can change {dataDirectory}, so nothing was installed and nothing in it was changed.\n\n" +
+                        $"{dataCheck.Problem}\n\n" +
+                        "Do not delete that folder: it may hold your rules and settings. Restrict its permissions to SYSTEM and Administrators, then try again.");
                 }
 
-                // Never overwrite a protected configuration with one other programs could have edited.
-                int copied = 0;
+                // 3. Stage and verify the configuration. Never overwrite a protected configuration
+                // with one other programs could have edited.
                 bool hasProtectedSettings = File.Exists(Path.Combine(dataDirectory, "settings.json"));
                 if (!hasProtectedSettings && !PathsEqual(currentConfigRoot, dataDirectory))
                 {
@@ -103,22 +127,70 @@ namespace MinimalFirewall
                         }
 
                         string source = Path.Combine(currentConfigRoot, name);
-                        if (File.Exists(source))
+                        string target = Path.Combine(dataDirectory, name);
+                        if (!File.Exists(source) || File.Exists(target))
                         {
-                            // A new file inherits the admin-only permissions of the folder.
-                            File.Copy(source, Path.Combine(dataDirectory, name), overwrite: false);
-                            copied++;
+                            continue; // existing files in the protected folder are kept
+                        }
+
+                        // A new file inherits the admin-only permissions of the folder.
+                        string staging = target + ".installing";
+                        staged.Add((staging, target));
+                        File.Copy(source, staging, overwrite: true);
+                        if (!SameContent(source, staging))
+                        {
+                            return new SecureInstallResult(false, null,
+                                $"The copy of {name} does not match the original, so nothing was installed.");
                         }
                     }
                 }
 
-                if (!File.Exists(Path.Combine(dataDirectory, "settings.json")))
+                bool writeEmptySettings = !File.Exists(Path.Combine(dataDirectory, "settings.json")) &&
+                                          !staged.Any(file => string.Equals(Path.GetFileName(file.Target), "settings.json", StringComparison.OrdinalIgnoreCase));
+                if (writeEmptySettings)
                 {
                     // An empty settings file still marks the protected folder as the one to use.
-                    File.WriteAllText(Path.Combine(dataDirectory, "settings.json"), "{}");
+                    string target = Path.Combine(dataDirectory, "settings.json");
+                    string staging = target + ".installing";
+                    staged.Add((staging, target));
+                    File.WriteAllText(staging, "{}");
                 }
 
-                // 3. Start with Windows now points to the protected copy.
+                // 4. Commit. Back up an installed executable, then swap in the verified copy.
+                if (exeStaging != null)
+                {
+                    if (File.Exists(targetExe))
+                    {
+                        exeBackup = targetExe + ".bak";
+                        File.Replace(exeStaging, targetExe, exeBackup, ignoreMetadataErrors: true);
+                    }
+                    else
+                    {
+                        File.Move(exeStaging, targetExe);
+                    }
+
+                    exeStaging = null;
+                    exeReplaced = true;
+                }
+
+                var exeCheck = checkExecutable(targetExe);
+                if (!exeCheck.IsSecure)
+                {
+                    return new SecureInstallResult(false, null,
+                        $"{installDirectory} is not protected, so the installed copy would not be safe either.\n\n{exeCheck.Problem}");
+                }
+
+                foreach (var (staging, target) in staged)
+                {
+                    File.Move(staging, target, overwrite: false);
+                    committed.Add(target);
+                }
+
+                staged.Clear();
+                succeeded = true;
+                int copied = committed.Count - (writeEmptySettings ? 1 : 0);
+
+                // 5. Start with Windows now points to the protected copy.
                 bool startupMoved = !startWithWindows || enableStartup(targetExe);
 
                 string message =
@@ -141,15 +213,74 @@ namespace MinimalFirewall
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException)
             {
-                return new SecureInstallResult(false, null, $"Installation failed: {ex.Message}");
+                return new SecureInstallResult(false, null,
+                    $"Installation failed: {ex.Message}\n\nAny previously installed copy was kept or restored.");
             }
             finally
             {
-                if (staging != null)
+                if (exeStaging != null)
+                {
+                    TryDelete(exeStaging);
+                }
+
+                foreach (var (staging, _) in staged)
                 {
                     TryDelete(staging);
                 }
+
+                if (!succeeded)
+                {
+                    // Only files this run added are removed; the folder and older files stay.
+                    foreach (string target in committed)
+                    {
+                        TryDelete(target);
+                    }
+
+                    if (exeReplaced && targetExe != null)
+                    {
+                        RestoreExecutable(targetExe, exeBackup);
+                    }
+                }
+                else if (exeBackup != null)
+                {
+                    TryDelete(exeBackup);
+                }
             }
+        }
+
+        private static void RestoreExecutable(string targetExe, string? backup)
+        {
+            try
+            {
+                if (backup != null && File.Exists(backup))
+                {
+                    File.Move(backup, targetExe, overwrite: true);
+                }
+                else
+                {
+                    File.Delete(targetExe); // there was no installed copy before this run
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Report($"[WARN] Could not restore the previous executable {targetExe}: {ex.Message}");
+            }
+        }
+
+        private static bool SameContent(string left, string right)
+        {
+            var leftInfo = new FileInfo(left);
+            var rightInfo = new FileInfo(right);
+            if (leftInfo.Length != rightInfo.Length)
+            {
+                return false;
+            }
+
+            using var leftStream = File.OpenRead(left);
+            using var rightStream = File.OpenRead(right);
+            return System.Security.Cryptography.SHA256.HashData(leftStream)
+                .AsSpan()
+                .SequenceEqual(System.Security.Cryptography.SHA256.HashData(rightStream));
         }
 
         private static void TryDelete(string path)
