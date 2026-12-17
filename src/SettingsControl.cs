@@ -737,6 +737,9 @@ namespace MinimalFirewall
             if (MainViewModel.IsLockedDown)
             {
                 _actionsService.EnsureLockdownPrerequisitesOnStartup();
+                // Rules that could not be applied for the new scope are reported, with the
+                // option to turn Lockdown off.
+                _mainViewModel?.StartLockdownHealthCheck(NetworkConnectivity.Unknown);
             }
         }
 

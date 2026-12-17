@@ -35,6 +35,44 @@ public sealed class BlockAllTrafficTests
     }
 
     [Fact]
+    public void Toggle_WhenOnlyOneDirectionIsBlocked_RemovesItInsteadOfBlockingBoth()
+    {
+        var backend = new StatefulSystemRuleBackend();
+        var service = new TestableService(backend);
+        backend.Rules[FirewallActionsService.BlockAllOutboundRuleName] =
+            FirewallActionsService.BlockAllRuleDefinition(SystemFirewallRuleDirection.Outbound);
+        Assert.Equal(BlockAllTrafficState.Partial, service.GetBlockAllTrafficState());
+
+        Assert.Equal(BlockAllTrafficState.Off, service.ToggleBlockAllTraffic());
+
+        Assert.Empty(backend.Rules);
+        Assert.Empty(service.Messages);
+    }
+
+    [Fact]
+    public void Toggle_WhenARuleCannotBeRead_DoesNotAddTheOtherDirection()
+    {
+        var backend = new StatefulSystemRuleBackend { ForcedState = SystemFirewallRuleState.Unknown };
+        var service = new TestableService(backend);
+
+        service.ToggleBlockAllTraffic();
+
+        Assert.Empty(backend.Rules);
+    }
+
+    [Fact]
+    public void Toggle_FromOff_TurnsOnAndFromOn_TurnsOff()
+    {
+        var backend = new StatefulSystemRuleBackend();
+        var service = new TestableService(backend);
+
+        Assert.Equal(BlockAllTrafficState.On, service.ToggleBlockAllTraffic());
+        Assert.Equal(2, backend.Rules.Count);
+        Assert.Equal(BlockAllTrafficState.Off, service.ToggleBlockAllTraffic());
+        Assert.Empty(backend.Rules);
+    }
+
+    [Fact]
     public void Disable_RemovesBothRules()
     {
         var backend = new StatefulSystemRuleBackend();

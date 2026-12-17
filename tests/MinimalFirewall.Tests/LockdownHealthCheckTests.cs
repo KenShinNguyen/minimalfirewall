@@ -122,6 +122,72 @@ public sealed class LockdownHealthCheckTests
         Assert.Equal(new[] { "Minimal Firewall System - DHCP Client" }, service.FindInactiveLockdownRules());
     }
 
+    [Fact]
+    public void FindInactiveLockdownRules_ReportsDhcpAndDnsThatFailedToBeCreated()
+    {
+        var backend = new StatefulSystemRuleBackend();
+        backend.FailEnsure.Add(FirewallActionsService.DnsClientRuleName);
+        backend.FailEnsure.Add("Minimal Firewall System - DHCP Client");
+        var service = new FirewallActionsService(
+            new UserActivityLogger(), null!, null!, null!, null!, null!,
+            new FakePolicyBackend(), backend);
+
+        service.EnsureLockdownPrerequisitesOnStartup();
+
+        // The failed rules were never tracked as "ensured"; the check must still name them.
+        var inactive = service.FindInactiveLockdownRules();
+        Assert.Contains("Minimal Firewall System - DHCP Client", inactive);
+        Assert.Contains(FirewallActionsService.DnsClientRuleName, inactive);
+        Assert.Equal(2, inactive.Count);
+        Assert.Equal(LockdownHealthStatus.Unhealthy,
+            new LockdownHealthReport(inactive, NetworkConnectivity.Unknown, NetworkConnectivity.Internet).Status);
+    }
+
+    [Fact]
+    public void FindInactiveLockdownRules_FailedRuleWhoseStateCannotBeRead_IsStillReported()
+    {
+        var backend = new StatefulSystemRuleBackend { Unreadable = true };
+        backend.FailEnsure.Add("Minimal Firewall System - DHCP Client");
+        var service = new FirewallActionsService(
+            new UserActivityLogger(), null!, null!, null!, null!, null!,
+            new FakePolicyBackend(), backend);
+
+        service.EnsureLockdownPrerequisitesOnStartup();
+
+        Assert.Equal(new[] { "Minimal Firewall System - DHCP Client" }, service.FindInactiveLockdownRules());
+        // The other required rules could not be read and keep the result Indeterminate, not Healthy.
+        Assert.Equal(FirewallActionsService.RequiredLockdownAllowRules(false).Count - 1, service.CountUnverifiableLockdownRules());
+    }
+
+    [Fact]
+    public void FindInactiveLockdownRules_ChecksEveryRequiredRule_NotOnlyThoseCreatedThisSession()
+    {
+        // e.g. Lockdown was already on when the app started and nothing was created yet.
+        var backend = new StatefulSystemRuleBackend();
+        var service = new FirewallActionsService(
+            new UserActivityLogger(), null!, null!, null!, null!, null!,
+            new FakePolicyBackend(), backend);
+
+        var inactive = service.FindInactiveLockdownRules();
+
+        Assert.Equal(FirewallActionsService.RequiredLockdownAllowRules(false).Count, inactive.Count);
+        Assert.Contains("Minimal Firewall System - DHCP Client", inactive);
+        Assert.Contains(FirewallActionsService.DnsClientRuleName, inactive);
+        Assert.Contains(FirewallActionsService.DnsClientTcpRuleName, inactive);
+        Assert.DoesNotContain(FirewallActionsService.SmbInternetBlockRuleName, inactive);
+    }
+
+    [Fact]
+    public void RequiredLockdownAllowRules_AreAllowRulesAndIncludeWslRelayOnlyWithWslSupport()
+    {
+        var withoutWsl = FirewallActionsService.RequiredLockdownAllowRules(false);
+        var withWsl = FirewallActionsService.RequiredLockdownAllowRules(true);
+
+        Assert.All(withWsl, rule => Assert.Equal(SystemFirewallRuleAction.Allow, rule.Action));
+        Assert.DoesNotContain(withoutWsl, rule => rule.Name == FirewallActionsService.WslRelayRuleName);
+        Assert.Contains(withWsl, rule => rule.Name == FirewallActionsService.WslRelayRuleName);
+    }
+
     [Theory]
     [InlineData(NetworkConnectivity.Internet, NetworkConnectivity.Internet, 0, LockdownHealthStatus.Healthy)]
     [InlineData(NetworkConnectivity.Unknown, NetworkConnectivity.LocalOnly, 0, LockdownHealthStatus.Healthy)]
@@ -189,8 +255,17 @@ public sealed class LockdownHealthCheckTests
     {
         public HashSet<string> Live { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+        public HashSet<string> FailEnsure { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool Unreadable { get; set; }
+
         public SystemFirewallRuleOperationResult EnsureRule(SystemFirewallRuleDefinition definition)
         {
+            if (FailEnsure.Contains(definition.Name))
+            {
+                return SystemFirewallRuleOperationResult.Failure("Simulated create failure.");
+            }
+
             Live.Add(definition.Name);
             return SystemFirewallRuleOperationResult.Success();
         }
@@ -202,7 +277,8 @@ public sealed class LockdownHealthCheckTests
         }
 
         public SystemFirewallRuleState GetRuleState(SystemFirewallRuleDefinition definition)
-            => Live.Contains(definition.Name) ? SystemFirewallRuleState.Active : SystemFirewallRuleState.Missing;
+            => Unreadable ? SystemFirewallRuleState.Unknown
+            : Live.Contains(definition.Name) ? SystemFirewallRuleState.Active : SystemFirewallRuleState.Missing;
     }
 
     private sealed class FakePolicyBackend : IFirewallBackend
