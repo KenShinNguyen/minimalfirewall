@@ -190,7 +190,10 @@ public sealed class LockdownHealthCheckTests
 
     [Theory]
     [InlineData(NetworkConnectivity.Internet, NetworkConnectivity.Internet, 0, LockdownHealthStatus.Healthy)]
-    [InlineData(NetworkConnectivity.Unknown, NetworkConnectivity.LocalOnly, 0, LockdownHealthStatus.Healthy)]
+    [InlineData(NetworkConnectivity.Unknown, NetworkConnectivity.LocalOnly, 0, LockdownHealthStatus.Indeterminate)]
+    [InlineData(NetworkConnectivity.Unknown, NetworkConnectivity.None, 0, LockdownHealthStatus.Indeterminate)]
+    [InlineData(NetworkConnectivity.LocalOnly, NetworkConnectivity.LocalOnly, 0, LockdownHealthStatus.Indeterminate)]
+    [InlineData(NetworkConnectivity.Unknown, NetworkConnectivity.Internet, 0, LockdownHealthStatus.Healthy)]
     [InlineData(NetworkConnectivity.Internet, NetworkConnectivity.Unknown, 0, LockdownHealthStatus.Indeterminate)]
     [InlineData(NetworkConnectivity.Internet, NetworkConnectivity.Internet, 2, LockdownHealthStatus.Indeterminate)]
     [InlineData(NetworkConnectivity.Internet, NetworkConnectivity.None, 2, LockdownHealthStatus.Unhealthy)]

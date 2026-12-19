@@ -43,6 +43,24 @@ namespace MinimalFirewall
             }
         }
 
+        // Compare-and-swap prevents a simultaneous edit from being lost. Publish the in-memory
+        // list only after the complete file was durably replaced. Persistence errors reach the caller.
+        internal void ReplaceForImport(IReadOnlyList<WildcardRule> expected, IReadOnlyList<WildcardRule> desired)
+        {
+            _lock.EnterWriteLock();
+            try
+            {
+                if (_rules.Count != expected.Count || !_rules.Zip(expected, RulesEqual).All(equal => equal))
+                    throw new InvalidOperationException("Wildcard definitions changed during import.");
+                var next = desired.ToList();
+                if (next.Count == expected.Count && next.Zip(expected, RulesEqual).All(equal => equal)) return;
+                FileUtility.WriteAllTextAtomic(_configPath, JsonSerializer.Serialize(next, WildcardRuleJsonContext.Default.ListWildcardRule));
+                _rules = next;
+                RebuildCache();
+            }
+            finally { _lock.ExitWriteLock(); }
+        }
+
         public void AddRule(WildcardRule rule)
         {
             ArgumentNullException.ThrowIfNull(rule);
@@ -291,7 +309,7 @@ namespace MinimalFirewall
             return folder;
         }
 
-        private static bool SameTarget(WildcardRule left, WildcardRule right) =>
+        internal static bool SameTarget(WildcardRule left, WildcardRule right) =>
             string.Equals(
                 PathResolver.NormalizePath(left.FolderPath).TrimEnd('\\', '/'),
                 PathResolver.NormalizePath(right.FolderPath).TrimEnd('\\', '/'),

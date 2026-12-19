@@ -355,4 +355,10 @@ public record AllForeignRuleChangesPayload { public List<FirewallRuleChange> Cha
 public record CreateAdvancedRulePayload { public AdvancedRuleViewModel ViewModel { get; init; } = new(); public string InterfaceTypes { get; init; } = ""; public string IcmpTypesAndCodes { get; init; } = ""; }
 public record SetGroupEnabledStatePayload { public string GroupName { get; init; } = string.Empty; public bool IsEnabled { get; init; } }
 public record UpdateWildcardRulePayload { public WildcardRule OldRule { get; init; } = new(); public WildcardRule NewRule { get; init; } = new(); }
-public record ImportRulesPayload { public string JsonContent { get; init; } = string.Empty; public bool Replace { get; init; } }
+public record ImportRulesPayload
+{
+    public string JsonContent { get; init; } = string.Empty;
+    public bool Replace { get; init; }
+    internal bool Completed { get; set; }
+    internal string? Failure { get; set; }
+}

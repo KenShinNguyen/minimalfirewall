@@ -100,7 +100,7 @@ public sealed class JsonImportExportTests
                     IsEnabled = true,
                     Direction = Directions.Outgoing,
                     Protocol = 6,
-                    ApplicationName = @"C:\WindowsApps\Imported\client.exe",
+                    ApplicationName = typeof(JsonImportExportTests).Assembly.Location,
                     Profiles = "All",
                     LocalPorts = "*",
                     RemotePorts = "*",
@@ -347,6 +347,126 @@ public sealed class JsonImportExportTests
         {
             File.Delete(path);
         }
+    }
+
+    private static AdvancedRuleViewModel ImportRule(string name, string path = "") => new()
+    {
+        Name = name, ApplicationName = path, Grouping = MFWConstants.MainRuleGroup,
+        Status = "Block", IsEnabled = true, Direction = Directions.Outgoing, Protocol = 6
+    };
+
+    private static string ImportJson(params AdvancedRuleViewModel[] rules) =>
+        JsonSerializer.Serialize(new ExportContainer { AdvancedRules = [.. rules] }, ExportContainerJsonContext.Default.ExportContainer);
+
+    private static FirewallRuleSnapshot OldRule(string name = "MFW - Old", string? grouping = null) =>
+        new(name, "original", true, (int)Directions.Outgoing, false, 6, "", "", "*", "*", "*", "*",
+            int.MaxValue, grouping ?? MFWConstants.MainRuleGroup, "All", "");
+
+    [Fact]
+    public async Task Replace_MissingProgram_RejectsBeforeMutationAndDoesNotClaimSuccess()
+    {
+        var backend = new InMemoryFirewallBackend();
+        var original = OldRule();
+        backend.Seed(original);
+        using var wild = CreateWildcardService();
+        using var actions = CreateActionsService(backend, wild);
+        using var queue = new BackgroundFirewallTaskService(actions, new UserActivityLogger(), wild, CreateDataService(backend, wild));
+        actions.BackgroundTaskService = queue;
+        var missing = Path.Combine("%TEMP%", Guid.NewGuid().ToString("N"), "moved.exe");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            actions.ImportRulesAsync(ImportJson(ImportRule("Good"), ImportRule("Bad", missing)), true));
+        Assert.Contains("not found", error.Message);
+        Assert.Empty(backend.Operations);
+        Assert.Equal(original, Assert.Single(backend.Rules));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Import_FailedSecondCreation_RollsBackOnlyItsOwnRules(bool replace)
+    {
+        var backend = new InMemoryFirewallBackend { FailImportName = "MFW - Fail" };
+        var old = OldRule();
+        var foreign = OldRule("MFW - New", "Other owner");
+        backend.Seed(old, foreign);
+        using var wild = CreateWildcardService();
+        wild.AddRule(new WildcardRule { FolderPath = @"C:\existing", ExeName = "*.exe", Action = "Block Outbound" });
+        using var actions = CreateActionsService(backend, wild);
+        using var queue = new BackgroundFirewallTaskService(actions, new UserActivityLogger(), wild, CreateDataService(backend, wild));
+        actions.BackgroundTaskService = queue;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            actions.ImportRulesAsync(ImportJson(ImportRule("New"), ImportRule("Fail")), replace));
+        Assert.Contains("Original rules are intact", error.Message);
+        Assert.Equal(new[] { old, foreign }, backend.Rules.ToArray());
+        Assert.Single(wild.GetRules());
+    }
+
+    [Fact]
+    public async Task Replace_PostDeleteReadFailure_KeepsStagedPolicyWithoutClaimingSuccess()
+    {
+        var backend = new InMemoryFirewallBackend { FailReadAfterDeletion = true };
+        backend.Seed(OldRule());
+        using var wild = CreateWildcardService();
+        using var actions = CreateActionsService(backend, wild);
+        using var queue = new BackgroundFirewallTaskService(actions, new UserActivityLogger(), wild, CreateDataService(backend, wild));
+        actions.BackgroundTaskService = queue;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            actions.ImportRulesAsync(ImportJson(ImportRule("New")), true));
+        Assert.Contains("verification failed", error.Message);
+        Assert.Equal("MFW - New", Assert.Single(backend.Rules).Name);
+    }
+
+    [Fact]
+    public async Task Replace_PartialExactDeleteFailure_PreservesStagedRules()
+    {
+        var backend = new InMemoryFirewallBackend { PartialExactDeletion = true };
+        backend.Seed(OldRule("MFW - Old A"), OldRule("MFW - Old B"));
+        using var wild = CreateWildcardService();
+        using var actions = CreateActionsService(backend, wild);
+        using var queue = new BackgroundFirewallTaskService(actions, new UserActivityLogger(), wild, CreateDataService(backend, wild));
+        actions.BackgroundTaskService = queue;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            actions.ImportRulesAsync(ImportJson(ImportRule("New")), true));
+        Assert.Contains("Rollback incomplete", error.Message);
+        Assert.Contains(backend.Rules, r => r.Name == "MFW - New");
+        Assert.Contains(backend.Rules, r => r.Name == "MFW - Old B");
+    }
+
+    [Fact]
+    public async Task Replace_ReportsRollbackFailureInsteadOfSuccess()
+    {
+        var backend = new InMemoryFirewallBackend { FailImportName = "MFW - Fail", FailExactDeletion = true };
+        backend.Seed(OldRule());
+        using var wild = CreateWildcardService();
+        using var actions = CreateActionsService(backend, wild);
+        using var queue = new BackgroundFirewallTaskService(actions, new UserActivityLogger(), wild, CreateDataService(backend, wild));
+        actions.BackgroundTaskService = queue;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            actions.ImportRulesAsync(ImportJson(ImportRule("New"), ImportRule("Fail")), true));
+        Assert.Contains("Rollback incomplete", error.Message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Import_SuccessVerifiesStateAndLeavesProtectedRulesUntouched(bool replace)
+    {
+        var backend = new InMemoryFirewallBackend();
+        var original = OldRule();
+        var foreign = OldRule("MFW - Shared name", "Core Networking");
+        var temporary = OldRule(FirewallActionsService.TemporaryRulePrefix + "example");
+        var systemRule = OldRule(FirewallActionsService.SystemRulePrefix + "DHCP Client");
+        backend.Seed(original, foreign, temporary, systemRule);
+        using var wild = CreateWildcardService();
+        using var actions = CreateActionsService(backend, wild);
+        using var queue = new BackgroundFirewallTaskService(actions, new UserActivityLogger(), wild, CreateDataService(backend, wild));
+        actions.BackgroundTaskService = queue;
+        await actions.ImportRulesAsync(ImportJson(ImportRule("New", "System")), replace);
+        Assert.Equal(!replace, backend.Rules.Contains(original));
+        Assert.Contains(foreign, backend.Rules);
+        Assert.Contains(temporary, backend.Rules);
+        Assert.Contains(systemRule, backend.Rules);
+        Assert.Contains(backend.Rules, r => r.Name == "MFW - New" && r.ApplicationName == "System");
     }
 
     private static WildcardRuleService CreateWildcardService()

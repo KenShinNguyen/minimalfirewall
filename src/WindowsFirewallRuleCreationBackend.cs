@@ -9,7 +9,10 @@ public sealed class WindowsFirewallRuleCreationBackend : IFirewallRuleCreationBa
     private static readonly Type? FwRuleType = Type.GetTypeFromProgID("HNetCfg.FWRule");
     private static readonly Type? FwPolicyType = Type.GetTypeFromProgID("HNetCfg.FwPolicy2");
 
-    public FirewallRuleCreationResult CreateRule(FirewallRuleCreationDefinition definition)
+    public FirewallRuleCreationResult CreateRule(FirewallRuleCreationDefinition definition) => Create(definition, false);
+    public FirewallRuleCreationResult CreateImportRule(FirewallRuleCreationDefinition definition) => Create(definition, true);
+
+    private static FirewallRuleCreationResult Create(FirewallRuleCreationDefinition definition, bool importing)
     {
         ArgumentNullException.ThrowIfNull(definition);
 
@@ -81,19 +84,20 @@ public sealed class WindowsFirewallRuleCreationBackend : IFirewallRuleCreationBa
                     ? "All"
                     : definition.InterfaceTypes;
             }
-            catch (Exception)
+            catch (Exception) when (!importing)
             {
                 // Preserve legacy behavior: InterfaceTypes is best-effort and falls back to All.
                 firewallRule.InterfaceTypes = "All";
             }
 
-            if (TryReuseExistingRule(rulesCollection, firewallRule))
+            var receipt = importing ? WindowsFirewallRuleQueryBackend.CreateSnapshot(firewallRule) : null;
+            if (TryReuseExistingRule(rulesCollection, firewallRule, !importing))
             {
-                return FirewallRuleCreationResult.Success();
+                return FirewallRuleCreationResult.Success(receipt);
             }
 
             rulesCollection.Add(firewallRule);
-            return FirewallRuleCreationResult.Success();
+            return FirewallRuleCreationResult.Success(receipt);
         }
         catch (COMException ex)
         {
@@ -136,7 +140,7 @@ public sealed class WindowsFirewallRuleCreationBackend : IFirewallRuleCreationBa
     /// Does not add a second copy of a rule that already exists. An identical but disabled
     /// copy is enabled instead. Returns true when no new rule is needed.
     /// </summary>
-    private static bool TryReuseExistingRule(INetFwRules rulesCollection, INetFwRule2 candidate)
+    private static bool TryReuseExistingRule(INetFwRules rulesCollection, INetFwRule2 candidate, bool mayEnable)
     {
         FirewallRuleSnapshot candidateSnapshot = WindowsFirewallRuleQueryBackend.CreateSnapshot(candidate);
         FirewallRuleSnapshot disabledCandidate = candidateSnapshot with { IsEnabled = false };
@@ -151,7 +155,7 @@ public sealed class WindowsFirewallRuleCreationBackend : IFirewallRuleCreationBa
                     return true;
                 }
 
-                if (candidateSnapshot.IsEnabled && existing == disabledCandidate)
+                if (mayEnable && candidateSnapshot.IsEnabled && existing == disabledCandidate)
                 {
                     existingRule.Enabled = true;
                     AppLog.Report($"[INFO] CreateRule: re-enabled disabled duplicate '{existing.Name}'.");

@@ -408,9 +408,32 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
                 throw;
             }
 
-            foreach (var target in targets)
+            var removed = new List<INetFwRule2>();
+            try
             {
-                comRules.Remove(target.TransactionName);
+                foreach (var target in targets)
+                {
+                    comRules.Remove(target.TransactionName);
+                    removed.Add(target.Rule);
+                }
+            }
+            catch (Exception removalError)
+            {
+                // Restore the original native objects, not reconstructed projections that could
+                // drop Windows-only constraints. Still fail the transaction if restoration succeeded.
+                var failures = new List<string>();
+                foreach (var target in targets)
+                {
+                    try
+                    {
+                        target.Rule.Name = target.OriginalName;
+                        if (removed.Contains(target.Rule)) comRules.Add(target.Rule);
+                    }
+                    catch (Exception restoreError) { failures.Add(restoreError.Message); }
+                }
+                if (failures.Count != 0)
+                    throw new InvalidOperationException("Exact removal failed; rollback incomplete: " + string.Join("; ", failures), removalError);
+                throw;
             }
         }
         finally

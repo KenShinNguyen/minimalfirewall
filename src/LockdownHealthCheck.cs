@@ -107,7 +107,7 @@ namespace MinimalFirewall
         /// </summary>
         public LockdownHealthStatus Status =>
             HasProblem ? LockdownHealthStatus.Unhealthy
-            : UnverifiedRules > 0 || After == NetworkConnectivity.Unknown ? LockdownHealthStatus.Indeterminate
+            : UnverifiedRules > 0 || After != NetworkConnectivity.Internet ? LockdownHealthStatus.Indeterminate
             : LockdownHealthStatus.Healthy;
 
         public string Describe()
@@ -124,6 +124,11 @@ namespace MinimalFirewall
                 lines.Add(After == NetworkConnectivity.None
                     ? "Windows reported Internet access before Lockdown and no network at all afterwards."
                     : "Windows reported Internet access before Lockdown and only local network access afterwards.");
+            }
+
+            if (!LostInternet && After is NetworkConnectivity.LocalOnly or NetworkConnectivity.None)
+            {
+                lines.Add("Windows does not report Internet access. There is no prior Internet reading to attribute this to Lockdown.");
             }
 
             if (UnverifiedRules > 0)
