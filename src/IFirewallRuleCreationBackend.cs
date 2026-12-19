@@ -50,11 +50,13 @@ public sealed record FirewallRuleCreationDefinition(
 public sealed class FirewallRuleCreationResult
 {
     public bool Succeeded { get; init; }
+    public FirewallRuleSnapshot? AppliedRule { get; init; }
     public string? Error { get; init; }
     public int? HResult { get; init; }
     public Exception? Exception { get; init; }
 
-    public static FirewallRuleCreationResult Success() => new() { Succeeded = true };
+    public static FirewallRuleCreationResult Success(FirewallRuleSnapshot? appliedRule = null) =>
+        new() { Succeeded = true, AppliedRule = appliedRule };
 
     public static FirewallRuleCreationResult Failure(string error, Exception? exception = null) =>
         new()
@@ -69,6 +71,9 @@ public sealed class FirewallRuleCreationResult
 public interface IFirewallRuleCreationBackend
 {
     FirewallRuleCreationResult CreateRule(FirewallRuleCreationDefinition definition);
+    // Import cannot re-enable a pre-existing rule as a side effect and requires a readback receipt.
+    FirewallRuleCreationResult CreateImportRule(FirewallRuleCreationDefinition definition) =>
+        FirewallRuleCreationResult.Failure("Verified import is not available on this backend.");
 }
 
 /// <summary>

@@ -2246,8 +2246,7 @@ namespace MinimalFirewall
             var advancedRules = await _dataService.GetRulesForBackupAsync();
             var portableAdvancedRules = advancedRules
                 // Never export Block All: importing it would silently cut the network.
-                .Where(rule => !IsBlockAllRuleName(rule.Name) &&
-                               !rule.Name.StartsWith(TemporaryRulePrefix, StringComparison.OrdinalIgnoreCase))
+                .Where(rule => !VerifiedRuleImport.Protected(rule.Name))
                 .Select(CloneAdvancedRuleForExport)
                 .ToList();
 
@@ -2309,93 +2308,49 @@ namespace MinimalFirewall
 
         public async Task ImportRulesAsync(string jsonContent, bool replace)
         {
-            if (!EnqueueImportTasks(jsonContent, replace, out int advancedCount, out int wildcardCount))
+            var queue = BackgroundTaskService ?? throw new InvalidOperationException("Firewall task queue is unavailable.");
+            var job = new ImportRulesPayload { JsonContent = jsonContent, Replace = replace };
+            queue.EnqueueTask(new FirewallTask(FirewallTaskType.ImportRules, job, "Importing firewall rules"));
+            await queue.WhenIdleAsync();
+            if (!job.Completed || job.Failure is not null)
             {
-                return;
+                throw new InvalidOperationException(job.Failure ?? "Import did not complete. Refresh the rule list before retrying.");
             }
-
-            // Wait for the queue to drain
-            await BackgroundTaskService!.WhenIdleAsync();
-
-            activityLogger.LogChange(
-                "Rules Imported",
-                $"Imported {advancedCount} advanced rules and {wildcardCount} wildcard rules. Replace: {replace}");
         }
 
-        // Validate the complete backup and build the full task batch before queue mutation.
-        // In particular, an invalid payload must never enqueue DeleteAllMfwRules first.
-        public bool EnqueueImportTasks(
-            string jsonContent,
-            bool replace,
-            out int advancedCount,
-            out int wildcardCount)
+        // Legacy asynchronous enqueue API: acceptance means queued, not successfully applied.
+        public bool EnqueueImportTasks(string jsonContent, bool replace, out int advancedCount, out int wildcardCount)
         {
-            advancedCount = 0;
-            wildcardCount = 0;
-
-            if (BackgroundTaskService == null)
+            advancedCount = wildcardCount = 0;
+            if (BackgroundTaskService is null ||
+                !FirewallConfigTransferCoordinator.TryDeserializeAndValidate(jsonContent, out var parsed, out _))
             {
-                activityLogger.LogDebug("[Import] BackgroundTaskService is not available.");
                 return false;
             }
+            var job = new ImportRulesPayload { JsonContent = jsonContent, Replace = replace };
+            BackgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ImportRules, job, "Importing firewall rules"));
+            advancedCount = parsed!.AdvancedRules.Count;
+            wildcardCount = parsed.WildcardRules.Count;
+            return true;
+        }
 
-            if (!FirewallConfigTransferCoordinator.TryDeserializeAndValidate(
-                    jsonContent,
-                    out ExportContainer? container,
-                    out string failureReason))
-            {
-                activityLogger.LogDebug($"[Import] Rejected firewall backup: {failureReason}");
-                return false;
-            }
-
+        // Run the whole operation inside ONE queue entry. Never enqueue dependent edits or wait for the worker here.
+        internal void ApplyImport(ImportRulesPayload job)
+        {
             try
             {
-                var tasks = new List<FirewallTask>();
-                int validatedAdvancedCount = 0;
-                int validatedWildcardCount = 0;
-
-                if (replace)
-                {
-                    tasks.Add(new FirewallTask(
-                        FirewallTaskType.DeleteAllMfwRules,
-                        new object(),
-                        "Replacing Minimal Firewall rules"));
-                }
-
-                foreach (AdvancedRuleViewModel rule in container!.AdvancedRules)
-                {
-                    rule.ApplicationName = PathResolver.ConvertFromEnvironmentPath(rule.ApplicationName);
-                    var payload = new CreateAdvancedRulePayload
-                    {
-                        ViewModel = rule,
-                        InterfaceTypes = rule.InterfaceTypes,
-                        IcmpTypesAndCodes = rule.IcmpTypesAndCodes
-                    };
-                    tasks.Add(new FirewallTask(FirewallTaskType.CreateAdvancedRule, payload));
-                    validatedAdvancedCount++;
-                }
-
-                foreach (WildcardRule rule in container.WildcardRules)
-                {
-                    rule.FolderPath = PathResolver.ConvertFromEnvironmentPath(rule.FolderPath);
-                    tasks.Add(new FirewallTask(FirewallTaskType.AddWildcardRule, rule));
-                    validatedWildcardCount++;
-                }
-
-                foreach (FirewallTask task in tasks)
-                {
-                    BackgroundTaskService.EnqueueTask(task);
-                }
-
-                advancedCount = validatedAdvancedCount;
-                wildcardCount = validatedWildcardCount;
-                return true;
+                if (!FirewallConfigTransferCoordinator.TryDeserializeAndValidate(job.JsonContent, out var parsed, out string reason))
+                    throw new InvalidDataException(reason);
+                new VerifiedRuleImport(_ruleQueryBackend, _ruleLifecycleBackend, _ruleCreationBackend, _wildcardRuleService)
+                    .Apply(parsed!, job.Replace);
+                activityLogger.LogChange("Rules Imported", $"Verified {parsed!.AdvancedRules.Count} advanced and {parsed.WildcardRules.Count} wildcard entries.");
             }
             catch (Exception ex)
             {
-                activityLogger.LogException("EnqueueImportTasks", ex);
-                return false;
+                job.Failure = ex.Message;
+                throw;
             }
+            finally { job.Completed = true; }
         }
     }
 }

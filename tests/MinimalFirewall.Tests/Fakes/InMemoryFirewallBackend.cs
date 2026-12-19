@@ -23,6 +23,10 @@ public sealed class InMemoryFirewallBackend :
     public IReadOnlyList<FirewallRuleOperationFailure> SnapshotFailures { get; set; } = [];
     public bool ThrowOnMutate { get; set; }
     public bool FailMutations { get; set; }
+    public string? FailImportName { get; set; }
+    public bool FailExactDeletion { get; set; }
+    public bool FailReadAfterDeletion { get; set; }
+    public bool PartialExactDeletion { get; set; }
     public FirewallPolicyState PolicyState { get; set; } = FirewallPolicyState.Allow;
 
     public int SnapshotQueryCalls { get; private set; }
@@ -207,6 +211,34 @@ public sealed class InMemoryFirewallBackend :
             rule => string.Equals(rule.ServiceName, serviceName, StringComparison.OrdinalIgnoreCase) &&
                     (((Directions)rule.Direction) & newDirection) != 0 &&
                     rule.IsAllow != (newAction == Actions.Allow));
+
+    public FirewallRuleLifecycleOperationResult DeleteExactRules(IReadOnlyList<FirewallRuleSnapshot> snapshots)
+    {
+        Record("DeleteExact");
+        if (PartialExactDeletion && snapshots.Count > 0)
+        {
+            _rules.Remove(snapshots[0]);
+            return FirewallRuleLifecycleOperationResult.Failure("Simulated partial removal.");
+        }
+        var remaining = new List<FirewallRuleSnapshot>(_rules);
+        if (FailExactDeletion || snapshots.Any(snapshot => !remaining.Remove(snapshot)))
+            return FirewallRuleLifecycleOperationResult.Failure("Simulated exact deletion failure.");
+        _rules.Clear();
+        _rules.AddRange(remaining);
+        if (FailReadAfterDeletion) ThrowOnQuery = true;
+        return FirewallRuleLifecycleOperationResult.Success();
+    }
+
+    public FirewallRuleCreationResult CreateImportRule(FirewallRuleCreationDefinition definition)
+    {
+        if (definition.Name == FailImportName) return FirewallRuleCreationResult.Failure("Simulated import failure.");
+        var existing = _rules.ToList();
+        var result = CreateRule(definition);
+        if (!result.Succeeded) return result;
+        var applied = _rules[^1];
+        if (existing.Contains(applied)) _rules.RemoveAt(_rules.Count - 1);
+        return FirewallRuleCreationResult.Success(applied);
+    }
 
     public FirewallRuleCreationResult CreateRule(FirewallRuleCreationDefinition definition)
     {

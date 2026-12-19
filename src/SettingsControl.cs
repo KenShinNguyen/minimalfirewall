@@ -969,7 +969,7 @@ namespace MinimalFirewall
                     (preview.AllProgramsAllowRuleCount > 0
                         ? $"\n\nWarning: {preview.AllProgramsAllowRuleCount} Allow rule(s) name no program or service, so they open their ports for EVERY application."
                         : string.Empty) +
-                    (replace ? "\nAll existing Minimal Firewall rules will be deleted first." : string.Empty) +
+                    (replace ? "\nEligible Minimal Firewall rules and wildcard definitions will be replaced. System, temporary and Block All rules are preserved." : string.Empty) +
                     "\n\nOnly import files you created yourself or fully trust — imported Allow rules open network access for the programs they list.\n\nContinue?";
 
                 var proceed = Messenger.MessageBox(
@@ -982,11 +982,17 @@ namespace MinimalFirewall
                     return;
                 }
 
-                await _actionsService.ImportRulesAsync(preview.JsonContent, replace);
+                try { await _actionsService.ImportRulesAsync(preview.JsonContent, replace); }
+                catch
+                {
+                    try { await (DataRefreshRequested?.Invoke() ?? Task.CompletedTask); }
+                    catch (Exception refreshError) { AppLog.Current.Warning(nameof(SettingsControl), "Could not refresh after failed import: " + refreshError.Message); }
+                    throw;
+                }
                 await (DataRefreshRequested?.Invoke() ?? Task.CompletedTask);
 
                 string successMsg = replace
-                    ? "All rules have been replaced successfully."
+                    ? "The selected rules were replaced and verified."
                     : "Rules have been successfully imported and added.";
                 Messenger.MessageBox(successMsg, "Import Complete", MessageBoxButtons.OK, MsgIcon.Success);
             }
@@ -1013,7 +1019,7 @@ namespace MinimalFirewall
         private async void ImportReplaceButton_Click(object? sender, EventArgs e)
         {
             var confirmResult = Messenger.MessageBox(
-                "WARNING: This will delete ALL current Minimal Firewall rules before importing the new ones. This action cannot be undone.\n\nAre you sure you want to continue?",
+                "Replace eligible Minimal Firewall rules and wildcard definitions? System, temporary and Block All rules are preserved. Export a backup first.\n\nAre you sure you want to continue?",
                 "Confirm Replace", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
 
             if (confirmResult == DialogResult.Yes)
