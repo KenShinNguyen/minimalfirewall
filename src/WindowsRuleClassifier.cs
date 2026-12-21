@@ -15,7 +15,10 @@ namespace MinimalFirewall
     /// - it blocks, or only reaches local addresses (kernel and program-less rules); or
     /// - its name or group is a built-in label (a resource string of a module in such a folder,
     ///   or of a Microsoft app package) AND the rule is narrow: a service, an app package, a
-    ///   protocol other than TCP/UDP, or TCP/UDP with specific ports.
+    ///   protocol other than TCP/UDP, or TCP/UDP limited to a few ports (at most
+    ///   <see cref="MaxNarrowPortCount"/>; "1-65535" is every port, not a specific one).
+    ///   An app package label must also carry a Microsoft publisher ID, not just a
+    ///   "Microsoft." name that any developer can choose.
     ///
     /// A label is plain text: any installer can copy "@FirewallAPI.dll,-28502" into its own rule.
     /// So a label alone never vouches for an Allow rule that opens every port of every program.
@@ -103,8 +106,8 @@ namespace MinimalFirewall
 
             return IsSystemResourceReference(grouping, isProtectedFile, resourceExists) ||
                    IsSystemResourceReference(name, isProtectedFile, resourceExists) ||
-                   IsMicrosoftPackageReference(grouping) ||
-                   IsMicrosoftPackageReference(name);
+                   IsMicrosoftPackageReference(grouping, resourceExists) ||
+                   IsMicrosoftPackageReference(name, resourceExists);
         }
 
         /// <summary>
@@ -122,9 +125,58 @@ namespace MinimalFirewall
             return reach.Protocol switch
             {
                 AnyProtocol or 0 => false,
-                6 or 17 => !IsAnyValue(reach.LocalPorts) || !IsAnyValue(reach.RemotePorts),
+                6 or 17 => IsFewPorts(reach.LocalPorts) || IsFewPorts(reach.RemotePorts),
                 _ => true,
             };
+        }
+
+        /// <summary>
+        /// Most ports a label-only rule may open and still count as narrow. Built-in rules name
+        /// one port or a handful ("554,8554-8558"); a wide range such as "1-65535" or
+        /// "1024-65535" opens almost everything for every program.
+        /// </summary>
+        internal const int MaxNarrowPortCount = 100;
+
+        /// <summary>
+        /// True when a port list names specific ports that add up to at most
+        /// <see cref="MaxNarrowPortCount"/>. "Any", an unreadable list or a wide range is not few.
+        /// Keywords ("RPC", "Teredo", "mDNS"...) stand for one Windows-chosen port each.
+        /// </summary>
+        internal static bool IsFewPorts(string? ports)
+        {
+            if (IsAnyValue(ports))
+            {
+                return false;
+            }
+
+            int total = 0;
+            foreach (string token in ports!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (IsAnyValue(token))
+                {
+                    return false;
+                }
+
+                if (char.IsAsciiLetter(token[0]))
+                {
+                    total++;
+                }
+                else if (MinimalFirewall.TypedObjects.PortRange.TryParse(token, out var range))
+                {
+                    total += range.Count;
+                }
+                else
+                {
+                    return false;
+                }
+
+                if (total > MaxNarrowPortCount)
+                {
+                    return false;
+                }
+            }
+
+            return total > 0;
         }
 
         private static bool IsAnyValue(string? value) =>
@@ -207,16 +259,51 @@ namespace MinimalFirewall
                 }
             });
 
-        /// <summary>"@{Microsoft.WindowsStore_8wekyb3d8bbwe?ms-resource://...}" names a packaged app.</summary>
-        internal static bool IsMicrosoftPackageReference(string? value)
+        // Publisher IDs (the hash after the last '_' of a package name) of Microsoft's own
+        // packages: Store apps and inbox system apps. A third-party package can be called
+        // "Microsoft.Anything", but its publisher ID comes from its signing certificate.
+        private static readonly HashSet<string> MicrosoftPackagePublisherIds = new(StringComparer.OrdinalIgnoreCase)
         {
-            if (string.IsNullOrWhiteSpace(value) || !value.StartsWith("@{", StringComparison.Ordinal))
+            "8wekyb3d8bbwe",
+            "cw5n1h2txyewy",
+        };
+
+        /// <summary>
+        /// "@{Microsoft.WindowsStore_12107.1001.15.0_x64__8wekyb3d8bbwe?ms-resource://...}" names a
+        /// packaged app. Counts only when the package name has a Microsoft prefix, its publisher ID
+        /// is Microsoft's, and (where it can be checked) Windows can load the string from it.
+        /// </summary>
+        internal static bool IsMicrosoftPackageReference(string? value, Func<string, bool>? resourceExists = null)
+        {
+            if (string.IsNullOrWhiteSpace(value))
             {
                 return false;
             }
 
-            string package = value[2..];
-            return MicrosoftPackagePrefixes.Any(prefix => package.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+            string reference = value.Trim();
+            if (!reference.StartsWith("@{", StringComparison.Ordinal) || !reference.EndsWith('}'))
+            {
+                return false;
+            }
+
+            int end = reference.IndexOf('?');
+            if (end < 0)
+            {
+                end = reference.Length - 1;
+            }
+
+            // Package family name "Name_PublisherId" or full name
+            // "Name_Version_Architecture_ResourceId_PublisherId" (ResourceId is often empty).
+            string[] parts = reference[2..end].Split('_');
+            if (parts.Length is not (2 or 5) ||
+                parts[0].Length == 0 ||
+                !MicrosoftPackagePrefixes.Any(prefix => parts[0].StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) ||
+                !MicrosoftPackagePublisherIds.Contains(parts[^1]))
+            {
+                return false;
+            }
+
+            return resourceExists?.Invoke(reference) ?? true;
         }
 
         private static bool IsProtectedSystemFile(string path)
