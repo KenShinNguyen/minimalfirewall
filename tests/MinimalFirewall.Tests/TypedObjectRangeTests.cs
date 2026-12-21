@@ -13,7 +13,8 @@ public sealed class TypedObjectRangeTests
     [InlineData("65535", 65535, 65535)]
     [InlineData("443", 443, 443)]
     [InlineData("100-200", 100, 200)]
-    [InlineData("200-100", 100, 200)]
+    [InlineData("1-65535", 1, 65535)]
+    [InlineData("5", 5, 5)] // a number, not the keyword with that enum value
     public void PortRange_TryParse_ParsesAndNormalizesNumericRanges(
         string input,
         int expectedBegin,
@@ -51,10 +52,39 @@ public sealed class TypedObjectRangeTests
     [InlineData("1-2-3")]
     [InlineData("RPC-Unknown")]
     [InlineData("443/tcp")]
+    [InlineData("70000")]
+    [InlineData("1-70000")]
+    [InlineData("88-80")]
+    [InlineData("200-100")]
+    [InlineData("+5")]
+    [InlineData(" 5")]
+    [InlineData("5 ")]
+    [InlineData("1,2")]
+    [InlineData("Teredo")]
     public void PortRange_TryParse_RejectsInvalidInput(string? input)
     {
         Assert.False(PortRange.TryParse(input!, out var range));
         Assert.Null(range);
+    }
+
+    [Fact]
+    public void PortRange_TryParse_KeepsSmallNumbersAsPorts()
+    {
+        // Enum.TryParse used to turn "0".."2" into RPC, RPC-EPMap and IPHTTPS.
+        Assert.True(PortRange.TryParse("1", out var range));
+        Assert.Equal("1", range.ToString());
+        Assert.Equal(1, range.Count);
+    }
+
+    [Theory]
+    [InlineData("443", 1)]
+    [InlineData("80-88", 9)]
+    [InlineData("1-65535", 65535)]
+    [InlineData("RPC", 1)]
+    public void PortRange_Count_IsNumberOfPortsCovered(string input, int expected)
+    {
+        Assert.True(PortRange.TryParse(input, out var range));
+        Assert.Equal(expected, range.Count);
     }
 
     [Fact]

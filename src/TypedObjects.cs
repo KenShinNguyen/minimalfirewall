@@ -76,6 +76,11 @@ namespace MinimalFirewall.TypedObjects
         public static implicit operator PortRange(ushort port) => new PortRange(port);
         public static implicit operator PortRange(SpecificLocalPort port) => new PortRange(port);
 
+        /// <summary>
+        /// Parses one port token as Windows Firewall writes it: "443", "80-88" (low end first)
+        /// or a keyword ("RPC", "RPC-EPMap", "IPHTTPS"). Rejects ports above 65535, signs,
+        /// spaces, reversed ranges ("88-80") and numbers posing as keywords ("1" is not "RPC_EPMap").
+        /// </summary>
         public static bool TryParse(string rangeString, [NotNullWhen(true)] out PortRange? range)
         {
             range = null;
@@ -84,28 +89,31 @@ namespace MinimalFirewall.TypedObjects
                 return false;
             }
 
-            if (Enum.TryParse<SpecificLocalPort>(rangeString, true, out var sp))
+            if (char.IsAsciiLetter(rangeString[0]))
             {
-                range = new PortRange(sp);
-                return true;
-            }
-            // Fallback for "RPC-EPMap" format
-            if (rangeString.Contains('-') && !char.IsDigit(rangeString[0]))
-            {
-                if (Enum.TryParse<SpecificLocalPort>(rangeString.Replace("-", "_"), true, out sp))
+                // Enum.TryParse also takes numbers ("5" would become an undefined keyword), so
+                // match keyword names only.
+                string name = rangeString.Replace('-', '_');
+                foreach (SpecificLocalPort keyword in Enum.GetValues<SpecificLocalPort>())
                 {
-                    range = new PortRange(sp);
-                    return true;
+                    if (keyword.ToString().Equals(name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        range = new PortRange(keyword);
+                        return true;
+                    }
                 }
+
+                return false;
             }
 
             var parts = rangeString.Split('-');
-            if (parts.Length == 1 && ushort.TryParse(parts[0], out var port))
+            if (parts.Length == 1 && TryParsePort(parts[0], out var port))
             {
                 range = new PortRange(port);
                 return true;
             }
-            if (parts.Length == 2 && ushort.TryParse(parts[0], out var begin) && ushort.TryParse(parts[1], out var end))
+
+            if (parts.Length == 2 && TryParsePort(parts[0], out var begin) && TryParsePort(parts[1], out var end) && begin <= end)
             {
                 range = new PortRange(begin, end);
                 return true;
@@ -113,6 +121,12 @@ namespace MinimalFirewall.TypedObjects
 
             return false;
         }
+
+        private static bool TryParsePort(string value, out ushort port) =>
+            ushort.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out port);
+
+        /// <summary>How many ports the range covers; a keyword counts as one.</summary>
+        public int Count => _specificLocalPort.HasValue ? 1 : End - Begin + 1;
 
         public bool Equals(PortRange? other)
         {

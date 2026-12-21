@@ -98,6 +98,76 @@ public sealed class WindowsRuleClassifierTests
     }
 
     [Theory]
+    [InlineData("1-65535", "*")]
+    [InlineData("0-65535", "*")]
+    [InlineData("1024-65535", "*")]
+    [InlineData("*", "1-65535")]
+    [InlineData("1-32767,32768-65535", "*")]
+    [InlineData("445,1-65535", "*")]
+    [InlineData("445,Any", "*")]
+    [InlineData("88-80", "*")]
+    [InlineData("70000", "*")]
+    public void WidePortRange_IsNotNarrow(string localPorts, string remotePorts)
+    {
+        var reach = new WindowsRuleClassifier.RuleReach(6, localPorts, remotePorts);
+
+        Assert.False(WindowsRuleClassifier.IsNarrow(reach));
+        // The real built-in label no longer vouches for "every port, every program".
+        Assert.False(WindowsRuleClassifier.IsWindowsRule("@FirewallAPI.dll,-28502", "@FirewallAPI.dll,-28502", "", "", IsProtected, "Allow", "*", reach));
+    }
+
+    [Theory]
+    [InlineData("445")]
+    [InlineData("554,8554-8558")]
+    [InlineData("RPC-EPMap")]
+    [InlineData("Teredo")]
+    [InlineData("5000-5099")]
+    public void FewSpecificPorts_AreNarrow(string localPorts)
+    {
+        Assert.True(WindowsRuleClassifier.IsNarrow(new WindowsRuleClassifier.RuleReach(17, localPorts, "*")));
+    }
+
+    [Fact]
+    public void PortCountJustAboveLimit_IsNotNarrow()
+    {
+        Assert.False(WindowsRuleClassifier.IsFewPorts("5000-5100"));
+    }
+
+    [Theory]
+    [InlineData("@{Microsoft.WindowsStore_12107.1001.15.0_x64__8wekyb3d8bbwe?ms-resource://Microsoft.WindowsStore/Resources/AppName}", true)]
+    [InlineData("@{MicrosoftWindows.Client.CBS_cw5n1h2txyewy?ms-resource://x}", true)]
+    [InlineData("@{Microsoft.Evil_1.0.0.0_x64__abcdefghjkmnp?ms-resource://x}", false)] // not Microsoft's publisher ID
+    [InlineData("@{Microsoft.Evil_abcdefghjkmnp?ms-resource://x}", false)]
+    [InlineData("@{Microsoft.Evil?ms-resource://x}", false)]
+    [InlineData("@{Microsoft.Evil}", false)]
+    [InlineData("@{Microsoft.Evil_8wekyb3d8bbwe_extra?ms-resource://x}", false)]
+    [InlineData("@{Vendor.App_8wekyb3d8bbwe?ms-resource://x}", false)]
+    [InlineData("@{Microsoft.WindowsStore_8wekyb3d8bbwe?ms-resource://x", false)]
+    public void PackageLabel_NeedsMicrosoftPublisherId(string label, bool expected)
+    {
+        Assert.Equal(expected, WindowsRuleClassifier.IsMicrosoftPackageReference(label));
+        Assert.Equal(expected, WindowsRuleClassifier.IsWindowsRule(label, "", "", "", IsProtected, "Allow", "*", SmbPort));
+    }
+
+    [Fact]
+    public void PackageLabelThatDoesNotLoad_IsNotWindowsRule()
+    {
+        const string label = "@{Microsoft.WindowsStore_8wekyb3d8bbwe?ms-resource://x}";
+
+        Assert.False(WindowsRuleClassifier.IsMicrosoftPackageReference(label, _ => false));
+        Assert.False(WindowsRuleClassifier.IsWindowsRule(label, "", "", "", IsProtected, "Allow", "*", SmbPort, _ => false));
+    }
+
+    [Fact]
+    public void PackageLabelWithWidePorts_IsNotWindowsRule()
+    {
+        // The combination from the review: a Microsoft-looking package label plus "every port".
+        var reach = new WindowsRuleClassifier.RuleReach(6, "1-65535", "*");
+
+        Assert.False(WindowsRuleClassifier.IsWindowsRule("@{Microsoft.WindowsStore_8wekyb3d8bbwe?ms-resource://x}", "", "", "", IsProtected, "Allow", "*", reach));
+    }
+
+    [Theory]
     [InlineData("LocalSubnet", true)]
     [InlineData("10.1.2.3", true)]
     [InlineData("172.16.0.0-172.31.255.255", true)]
