@@ -518,36 +518,12 @@ namespace MinimalFirewall
             _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ProcessPendingConnection, payload, $"Processing: {decision} {pending.FileName}"));
             PendingConnections.Remove(pending);
 
-            if (decision == "Allow" || decision == "Block")
+            // The queued decision creates svchost rules per service; the Rules tab reads them when opened.
+            // A row for the whole program would show access that was never granted.
+            if ((decision == "Allow" || decision == "Block") && !SharedServiceHost.IsServiceHost(pending.AppPath))
             {
                 string action = $"{decision} ({pending.Direction})";
                 FirewallActionsService.ParseActionString(action, out Actions parsedAction, out Directions parsedDirection);
-
-                // Force svchost rules without services to be granular
-                if (pending.FileName.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase))
-                {
-                    var granularRule = new AdvancedRuleViewModel
-                    {
-                        Name = $"MFW - svchost.exe ({pending.ServiceName}) - {pending.RemoteAddress}:{pending.RemotePort}",
-                        Description = $"Granular {decision} rule for svchost.exe to prevent blanket OS breakage.",
-                        IsEnabled = true,
-                        Grouping = MFWConstants.MainRuleGroup,
-                        Status = decision,
-                        Direction = parsedDirection,
-                        Protocol = int.TryParse(pending.Protocol, out int proto) ? proto : 256,
-                        ApplicationName = pending.AppPath,
-                        ServiceName = string.IsNullOrEmpty(pending.ServiceName) ? "*" : pending.ServiceName,
-                        RemotePorts = string.IsNullOrEmpty(pending.RemotePort) ? "*" : pending.RemotePort,
-                        RemoteAddresses = string.IsNullOrEmpty(pending.RemoteAddress) ? "*" : pending.RemoteAddress,
-                        LocalPorts = "*",
-                        LocalAddresses = "*",
-                        Profiles = "All",
-                        Type = RuleType.Advanced,
-                        InterfaceTypes = "All"
-                    };
-                    CreateAdvancedRule(granularRule, "All", "");
-                    return; // Exit early so we dont' make blanket rule
-                }
 
                 var newAggregatedRule = CreateStandardProgramRule(pending.FileName, pending.AppPath, parsedDirection, parsedAction);
                 AddRuleAndRefresh(newAggregatedRule);

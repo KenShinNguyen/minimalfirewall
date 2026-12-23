@@ -113,17 +113,20 @@ public static List<string> DeleteUwpRules(List<string> packageFamilyNames)
             });
         }
 
-public static void DeleteRulesByName(List<string> ruleNames)
+/// <summary>Deletes every rule it can. Returns the errors; a rule that no longer exists is not one.</summary>
+public static List<string> DeleteRulesByName(List<string> ruleNames)
         {
+            var errors = new List<string>();
             if (ruleNames.Count == 0)
             {
-                return;
+                return errors;
             }
 
             INetFwPolicy2 firewallPolicy = GetLocalPolicy();
             if (firewallPolicy?.Rules == null)
             {
-                return;
+                errors.Add("The firewall policy could not be opened.");
+                return errors;
             }
 
             var rulesCollection = firewallPolicy.Rules;
@@ -149,13 +152,18 @@ public static void DeleteRulesByName(List<string> ruleNames)
                         else if (ex.HResult == HRESULT_FROM_WIN32_ERROR_FILE_NOT_FOUND)
                         {
                             AppLog.Report($"[WARN] DeleteRulesByName: Rule '{name}' not found (reported via COMException HResult).");
+                            continue;
                         }
+                        errors.Add($"'{name}': {ex.Message}");
                     }
                     catch (Exception ex)
                     {
                         AppLog.Report($"[ERROR] DeleteRulesByName ('{name}'): Unexpected error during removal. Type: {ex.GetType().Name}. Message: {ex.Message}");
+                        errors.Add($"'{name}': {ex.Message}");
                     }
                 }
+
+                return errors;
             }
             finally
             {
@@ -292,7 +300,15 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
         => Execute(() => DeleteUwpRules([.. packageFamilyNames]), "delete UWP rules");
 
     public FirewallRuleLifecycleOperationResult DeleteByName(IReadOnlyList<string> ruleNames)
-        => Execute(() => DeleteRulesByName([.. ruleNames]), "delete rules by name");
+        => Execute(() =>
+        {
+            // Callers forget a rule once it is reported deleted, so a refused deletion must be visible.
+            var errors = DeleteRulesByName([.. ruleNames]);
+            if (errors.Count > 0)
+            {
+                throw new InvalidOperationException(string.Join(" ", errors));
+            }
+        }, "delete rules by name");
 
     public FirewallRuleLifecycleOperationResult DeleteExactRules(IReadOnlyList<FirewallRuleSnapshot> snapshots)
         => Execute(() => DeleteExactRulesCore(snapshots), "delete exact rules");

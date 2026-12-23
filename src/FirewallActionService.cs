@@ -71,7 +71,7 @@ namespace MinimalFirewall
 
         // Timer cleanup management
         private readonly ConcurrentDictionary<string, System.Threading.Timer> _temporaryRuleTimers = new();
-        private bool _disposed;
+        private volatile bool _disposed;
 
         private const string CryptoRuleName = "Minimal Firewall System - Certificate Checks";
         private const string DhcpRuleName = "Minimal Firewall System - DHCP Client";
@@ -138,6 +138,8 @@ namespace MinimalFirewall
         {
             if (!_disposed)
             {
+                // First, so an expiry that is running now cannot arm a new timer.
+                _disposed = true;
                 if (disposing)
                 {
                     foreach (var timer in _temporaryRuleTimers.Values)
@@ -147,7 +149,6 @@ namespace MinimalFirewall
                     _temporaryRuleTimers.Clear();
                     _lockdownGuard?.Dispose();
                 }
-                _disposed = true;
             }
         }
 
@@ -184,15 +185,20 @@ namespace MinimalFirewall
                 if (!result.Succeeded)
                 {
                     LogLifecycleFailure(result, "CleanupTemporaryRulesOnStartup failed.");
-                    return;
+                    foreach (var ruleName in ruleNamesToRemove)
+                    {
+                        SetupRuleTimer(ruleName, TemporaryRuleRetryDelay);
+                    }
                 }
-
-                foreach (var ruleName in ruleNamesToRemove)
+                else
                 {
-                    _temporaryRuleManager.Remove(ruleName);
-                }
+                    foreach (var ruleName in ruleNamesToRemove)
+                    {
+                        _temporaryRuleManager.Remove(ruleName);
+                    }
 
-                activityLogger.LogDebug($"Cleaned up {ruleNamesToRemove.Count} expired temporary rules on startup.");
+                    activityLogger.LogDebug($"Cleaned up {ruleNamesToRemove.Count} expired temporary rules on startup.");
+                }
             }
 
             // Re-arm rules that outlived a restart; otherwise they stay until the next startup after expiry.
@@ -230,6 +236,11 @@ namespace MinimalFirewall
             if (!result.Succeeded)
             {
                 LogLifecycleFailure(result, "RemoveOrphanedTemporaryRules failed.");
+                foreach (var name in orphans)
+                {
+                    SetupRuleTimer(name, TemporaryRuleRetryDelay);
+                }
+
                 return;
             }
 
@@ -333,19 +344,20 @@ namespace MinimalFirewall
             }
             catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException)
             {
+                _temporaryRuleManager.Remove(ruleName);
+                if (_temporaryRuleTimers.TryRemove(ruleName, out var timer))
+                {
+                    timer.Dispose();
+                }
+
                 if (ruleCreated)
                 {
                     var rollback = _ruleLifecycleBackend.DeleteByName([ruleName]);
                     if (!rollback.Succeeded)
                     {
                         LogLifecycleFailure(rollback, $"Rollback of temporary allow-all rule '{ruleName}' failed.");
+                        SetupRuleTimer(ruleName, TemporaryRuleRetryDelay);
                     }
-                }
-
-                _temporaryRuleManager.Remove(ruleName);
-                if (_temporaryRuleTimers.TryRemove(ruleName, out var timer))
-                {
-                    timer.Dispose();
                 }
 
                 activityLogger.LogException("CreateTemporaryAllowAllOutbound", ex);
@@ -1509,6 +1521,13 @@ namespace MinimalFirewall
             // A shared svchost runs many services and Windows does not say which one connected.
             // Rules are only created for the services the user picked.
             bool createsRule = decision is "Allow" or LocalNetworkAllowDecision or "Block" or "TemporaryAllow";
+            if (createsRule && SharedServiceHost.HasUnknownServices(pending))
+            {
+                eventListenerService.SnoozeNotificationsForApp(pending.AppPath, shortSnoozeDuration);
+                CreateServiceHostEndpointRule(pending, decision, duration);
+                return;
+            }
+
             if (createsRule && !string.IsNullOrEmpty(pending.ServiceName) &&
                 SharedServiceHost.ServicesForDecision(pending).Count == 0)
             {
@@ -1549,6 +1568,61 @@ namespace MinimalFirewall
             }
         }
 
+        /// <summary>
+        /// For an svchost.exe whose services could not be read. No service can be named, and a rule for
+        /// the program alone would cover every service, so the rule only covers this one endpoint.
+        /// </summary>
+        private void CreateServiceHostEndpointRule(PendingConnectionViewModel pending, string decision, TimeSpan duration)
+        {
+            if (string.IsNullOrWhiteSpace(pending.RemoteAddress))
+            {
+                activityLogger.LogDebug($"[Warning] Not applying '{decision}' to '{pending.AppPath}': neither its services nor the remote address are known.");
+                return;
+            }
+
+            bool temporary = decision == "TemporaryAllow";
+            bool block = decision == "Block";
+            ParseActionString($"{(block ? "Block" : "Allow")} ({pending.Direction})", out _, out Directions direction);
+            bool incoming = direction == Directions.Incoming;
+            int protocol = int.TryParse(pending.Protocol, out int parsedProtocol) ? parsedProtocol : ProtocolTypes.Any.Value;
+
+            // Only TCP and UDP rules have ports. The fixed port is ours for incoming, theirs for outgoing.
+            string port = incoming ? pending.LocalPort : pending.RemotePort;
+            port = protocol is 6 or 17 && !string.IsNullOrWhiteSpace(port) ? port : "*";
+            string directionName = incoming ? "In" : "Out";
+            string name = temporary
+                ? $"{TemporaryRulePrefix}svchost - {directionName} - {Guid.NewGuid()}"
+                : $"MFW - svchost.exe - {directionName} - {pending.RemoteAddress}:{port}";
+
+            CreateSingleAdvancedRule(new AdvancedRuleViewModel
+            {
+                Name = name,
+                Description = "Limited to one remote address because the Windows service was unknown.",
+                IsEnabled = true,
+                Grouping = MFWConstants.MainRuleGroup,
+                Status = block ? "Block" : "Allow",
+                Direction = direction,
+                Protocol = protocol,
+                ApplicationName = pending.AppPath,
+                ServiceName = "",
+                LocalPorts = incoming ? port : "*",
+                RemotePorts = incoming ? "*" : port,
+                LocalAddresses = "*",
+                RemoteAddresses = decision == LocalNetworkAllowDecision ? LocalSubnetRemoteAddress : pending.RemoteAddress,
+                Profiles = "All",
+                Type = RuleType.Advanced,
+                InterfaceTypes = "All",
+                IcmpTypesAndCodes = ""
+            }, "All", "");
+
+            if (temporary)
+            {
+                TrackTemporaryRuleOrRollBack(name, DateTime.UtcNow.Add(duration), duration);
+            }
+
+            activityLogger.LogChange("Service Host Rule Created", $"{decision} for svchost.exe, {pending.RemoteAddress}:{port} only.");
+        }
+
         public void ReenableMfwRules()
         {
             var result = _ruleQueryBackend.EnableMfwRules();
@@ -1561,37 +1635,52 @@ namespace MinimalFirewall
             LogRuleFailures(result, "Enable rule");
         }
 
+        /// <summary>How long to wait before deleting an expired temporary rule again after a failure.</summary>
+        internal TimeSpan TemporaryRuleRetryDelay { get; set; } = TimeSpan.FromMinutes(1);
+
         private void SetupRuleTimer(string ruleName, TimeSpan duration)
         {
-            var timer = new System.Threading.Timer(_ =>
+            if (_disposed)
             {
-                try
-                {
-                    var result = _ruleLifecycleBackend.DeleteByName([ruleName]);
-                    if (!result.Succeeded)
-                    {
-                        LogLifecycleFailure(result, $"Deleting temporary rule {ruleName} failed.");
-                        return;
-                    }
+                return;
+            }
 
-                    _temporaryRuleManager.Remove(ruleName);
-                    if (_temporaryRuleTimers.TryRemove(ruleName, out var t))
-                    {
-                        t.Dispose();
-                    }
-                    activityLogger.LogDebug($"Temporary rule {ruleName} expired and was removed.");
-                }
-                catch (Exception ex)
-                {
-                    activityLogger.LogException($"Deleting temporary rule {ruleName}", ex);
-                }
-            }, null, duration < TimeSpan.Zero ? TimeSpan.Zero : duration, Timeout.InfiniteTimeSpan);
+            // Armed only once it is registered, so a due rule cannot expire before its timer is known.
+            var timer = new System.Threading.Timer(_ => ExpireTemporaryRule(ruleName), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             // Re-arming a rule must not leak the timer it replaces.
             _temporaryRuleTimers.AddOrUpdate(ruleName, timer, (_, previous) =>
             {
                 previous.Dispose();
                 return timer;
             });
+            timer.Change(duration < TimeSpan.Zero ? TimeSpan.Zero : duration, Timeout.InfiniteTimeSpan);
+        }
+
+        private void ExpireTemporaryRule(string ruleName)
+        {
+            try
+            {
+                var result = _ruleLifecycleBackend.DeleteByName([ruleName]);
+                if (result.Succeeded)
+                {
+                    _temporaryRuleManager.Remove(ruleName);
+                    if (_temporaryRuleTimers.TryRemove(ruleName, out var timer))
+                    {
+                        timer.Dispose();
+                    }
+                    activityLogger.LogDebug($"Temporary rule {ruleName} expired and was removed.");
+                    return;
+                }
+
+                LogLifecycleFailure(result, $"Deleting temporary rule {ruleName} failed; trying again in {TemporaryRuleRetryDelay}.");
+            }
+            catch (Exception ex)
+            {
+                activityLogger.LogException($"Deleting temporary rule {ruleName}", ex);
+            }
+
+            // The rule still grants access after its time: keep its record and keep trying.
+            SetupRuleTimer(ruleName, TemporaryRuleRetryDelay);
         }
 
         /// <summary>
@@ -1609,8 +1698,9 @@ namespace MinimalFirewall
             var rollback = _ruleLifecycleBackend.DeleteByName([ruleName]);
             if (!rollback.Succeeded)
             {
-                // Startup reconciliation removes it later: it carries the temporary prefix but has no record.
+                // If the app closes first, startup removes it: it has the temporary prefix but no record.
                 LogLifecycleFailure(rollback, $"Rolling back temporary rule '{ruleName}' after its expiry could not be saved failed.");
+                SetupRuleTimer(ruleName, TemporaryRuleRetryDelay);
             }
 
             activityLogger.LogException(
