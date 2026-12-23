@@ -85,7 +85,14 @@ namespace MinimalFirewall
             }
         }
 
-        public void UpdateRule(
+        /// <summary>Whether a definition other than <paramref name="except"/> covers the same folder and program.</summary>
+        internal bool HasSameTarget(WildcardRule candidate, WildcardRule? except = null) =>
+            GetRules().Any(rule =>
+                (except == null || !RulesEqual(rule, except)) &&
+                SameTarget(rule, candidate));
+
+        /// <summary>Returns false, changing nothing, when the old rule is gone or another one has the new target.</summary>
+        public bool UpdateRule(
             WildcardRule oldRule,
             WildcardRule newRule)
         {
@@ -101,14 +108,14 @@ namespace MinimalFirewall
 
                 if (storedRule == null)
                 {
-                    return;
+                    return false;
                 }
 
                 if (_rules.Any(rule =>
                         !ReferenceEquals(rule, storedRule) &&
                         SameTarget(rule, newRule)))
                 {
-                    return;
+                    return false;
                 }
 
                 int index = _rules.IndexOf(storedRule);
@@ -117,6 +124,7 @@ namespace MinimalFirewall
                 _rules[index] = newRule;
                 UpdateCacheForRule(newRule);
                 SaveRules();
+                return true;
             }
             finally
             {

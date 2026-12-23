@@ -458,7 +458,7 @@ namespace MinimalFirewall
             }
         }
 
-        private void CreateWildcardRuleToolStripMenuItem_Click(object sender, EventArgs e)
+        private async void CreateWildcardRuleToolStripMenuItem_Click(object sender, EventArgs e)
         {
             if (GetSelectedPendingConnection() is { } pending)
             {
@@ -469,9 +469,11 @@ namespace MinimalFirewall
                 }
 
                 using var wildcardDialog = new WildcardCreatorForm(_wildcardRuleService, pending.AppPath, _appSettings);
-                if (wildcardDialog.ShowDialog(FindForm()) == DialogResult.OK)
+                if (wildcardDialog.ShowDialog(FindForm()) == DialogResult.OK &&
+                    !await _viewModel.CreateWildcardRuleAsync(pending, wildcardDialog.NewRule) &&
+                    !IsDisposed)
                 {
-                    _viewModel.CreateWildcardRule(pending, wildcardDialog.NewRule);
+                    Messenger.MessageBox(MFWConstants.WildcardNotAppliedMessage, "Wildcard Rule Not Applied", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
         }

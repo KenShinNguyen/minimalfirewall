@@ -107,6 +107,30 @@ public sealed class MainViewModelBehaviorTests
     }
 
     [Fact]
+    public void AddPendingConnection_AllowWildcardOverSvchostAsksInsteadOfOpeningTheWholeHost()
+    {
+        using var scope = new MainViewModelTestScope();
+        scope.WildcardRules.AddRule(new WildcardRule
+        {
+            FolderPath = @"C:\Windows",
+            ExeName = "*.exe",
+            Action = "Allow (Outbound)"
+        });
+        using var viewModel = scope.CreateViewModel(dataService: null!);
+        var pending = new PendingConnectionViewModel
+        {
+            AppPath = @"C:\Windows\System32\svchost.exe",
+            ServiceName = "BITS, wuauserv",
+            Direction = "Outgoing"
+        };
+
+        // No background task service here: queueing any rule would throw.
+        viewModel.AddPendingConnection(pending);
+
+        Assert.Same(pending, Assert.Single(viewModel.PendingConnections));
+    }
+
+    [Fact]
     public async Task ClearRulesData_ClearsBothCollectionsAndInvalidatesDataCache()
     {
         using var scope = new MainViewModelTestScope();

@@ -13,6 +13,8 @@ namespace MinimalFirewall
         
 
         public WildcardRule NewRule { get; private set; } = new();
+        private readonly WildcardRuleService _wildcardRuleService;
+        private readonly WildcardRule? _ruleToEdit;
 
         // Upstream PR #209: grow the instructions and buttons to fit the font so no text is clipped.
         protected override void OnLoad(EventArgs e)
@@ -116,6 +118,8 @@ namespace MinimalFirewall
         public WildcardCreatorForm(WildcardRuleService wildcardRuleService, AppSettings appSettings, WildcardRule? ruleToEdit = null)
         {
             InitializeComponent();
+            _wildcardRuleService = wildcardRuleService;
+            _ruleToEdit = ruleToEdit;
 
             // Apply Theme
             bool isDark = appSettings.IsEffectiveDarkTheme;
@@ -244,6 +248,13 @@ namespace MinimalFirewall
                 string.IsNullOrWhiteSpace(exeNameTextBox.Text)
                     ? "*"
                     : exeNameTextBox.Text.Trim();
+
+            // Only one definition per folder and program is kept, so a duplicate would never be saved.
+            if (_wildcardRuleService.HasSameTarget(NewRule, _ruleToEdit))
+            {
+                errorProvider1.SetError(folderPathTextBox, "Another wildcard rule already covers this folder and program. Edit that rule instead.");
+                return;
+            }
 
             string action = allowRadio.Checked ? "Allow" : "Block";
             string direction = directionCombo.Text;

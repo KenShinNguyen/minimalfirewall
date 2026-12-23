@@ -493,24 +493,11 @@ namespace MinimalFirewall
 
         public void AddPendingConnection(PendingConnectionViewModel pending)
         {
-            var matchingRule = _wildcardRuleService.Match(pending.AppPath);
-            if (matchingRule != null)
+            // The event listener already tried any Allow wildcard. A connection that still gets here
+            // needs the user: a shared svchost must not be opened as a whole, or the rule failed.
+            if (_wildcardRuleService.Match(pending.AppPath)?.Action.StartsWith("Block", StringComparison.OrdinalIgnoreCase) == true)
             {
-                if (matchingRule.Action.StartsWith("Allow", StringComparison.OrdinalIgnoreCase))
-                {
-                    var payload = new ApplyApplicationRulePayload
-                    {
-                        AppPaths = [pending.AppPath],
-                        Action = matchingRule.Action,
-                        WildcardSourcePath = matchingRule.FolderPath
-                    };
-                    _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ApplyApplicationRule, payload, "Applying wildcard match..."));
-                    return;
-                }
-                if (matchingRule.Action.StartsWith("Block", StringComparison.OrdinalIgnoreCase))
-                {
-                    return;
-                }
+                return;
             }
 
             bool alreadyPending = PendingConnections.Any(p => p.AppPath.Equals(pending.AppPath, StringComparison.OrdinalIgnoreCase));
@@ -1147,7 +1134,8 @@ namespace MinimalFirewall
             DashboardActionProcessed?.Invoke(pending);
         }
 
-        public void CreateWildcardRule(PendingConnectionViewModel pending, WildcardRule newRule)
+        /// <summary>Saves the wildcard and applies it to this connection. Returns whether its firewall rules were created.</summary>
+        public Task<bool> CreateWildcardRuleAsync(PendingConnectionViewModel pending, WildcardRule newRule)
         {
             _eventListenerService.SnoozeNotificationsForApp(pending.AppPath, TimeSpan.FromSeconds(10));
             _eventListenerService.ClearPendingNotification(pending.AppPath, pending.Direction);
@@ -1163,9 +1151,8 @@ namespace MinimalFirewall
                 Rule = newRule,
                 ServicesConfirmed = pending.ServicesConfirmed
             };
-            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ApplyWildcardMatch, payload, "Applying wildcard match..."));
-
             PendingConnections.Remove(pending);
+            return _backgroundTaskService.ApplyWildcardMatchAsync(payload);
         }
 
         public async Task CleanUpOrphanedRulesAsync()

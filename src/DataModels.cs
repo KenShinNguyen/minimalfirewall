@@ -320,6 +320,8 @@ public class FirewallTask
     public FirewallTaskType TaskType { get; set; }
     public object Payload { get; set; }
     public string Description { get; set; }
+    /// <summary>Completed when the task ends: true if it succeeded, false if it failed or never ran.</summary>
+    internal TaskCompletionSource<bool>? Completion { get; init; }
 
     public FirewallTask(FirewallTaskType taskType, object payload, string description = "Processing...")
     {

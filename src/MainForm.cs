@@ -811,31 +811,7 @@ namespace MinimalFirewall
                 _mainViewModel.PendingConnections.Remove(pending);
                 if (result == NotifierForm.NotifierResult.CreateWildcard)
                 {
-                    BeginInvoke(new Action(() =>
-                    {
-                        using var wildcardDialog = new WildcardCreatorForm(_wildcardRuleService, pending.AppPath, _appSettings);
-                        if (wildcardDialog.ShowDialog(this) == DialogResult.OK)
-                        {
-                            var newRule = wildcardDialog.NewRule;
-                            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.AddWildcardRule, newRule));
-
-                            string decision = newRule.Action.StartsWith("Block", StringComparison.OrdinalIgnoreCase) ? "Block" : "Allow";
-                            var allowPayload = new ProcessPendingConnectionPayload
-                            {
-                                PendingConnection = pending,
-                                Decision = decision,
-                                Duration = default,
-                                TrustPublisher = false
-                            };
-                            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ProcessPendingConnection, allowPayload));
-                        }
-
-                        lock (_popupLock)
-                        {
-                            _isPopupVisible = false;
-                        }
-                        BeginInvoke(new Action(ProcessNextPopup));
-                    }));
+                    BeginInvoke(new Action(async () => await CreateWildcardFromPopupAsync(pending)));
                 }
                 else
                 {
@@ -865,6 +841,49 @@ namespace MinimalFirewall
                 if (sender is IDisposable disposable)
                 {
                     disposable.Dispose();
+                }
+            }
+        }
+
+        private async Task CreateWildcardFromPopupAsync(PendingConnectionViewModel pending)
+        {
+            try
+            {
+                Task<bool>? applying = null;
+                using (var wildcardDialog = new WildcardCreatorForm(_wildcardRuleService, pending.AppPath, _appSettings))
+                {
+                    if (wildcardDialog.ShowDialog(this) == DialogResult.OK)
+                    {
+                        // The rules come from the wildcard itself, so its port, protocol and address
+                        // limits also hold for the program that raised the popup.
+                        applying = _mainViewModel.CreateWildcardRuleAsync(pending, wildcardDialog.NewRule);
+                    }
+                }
+
+                if (applying == null)
+                {
+                    // Cancelled: let the next blocked connection of this app raise a popup again.
+                    _eventListenerService.ClearPendingNotification(pending.AppPath, pending.Direction);
+                }
+                else if (!await applying && !IsDisposed && !Disposing)
+                {
+                    Messenger.MessageBox(MFWConstants.WildcardNotAppliedMessage, "Wildcard Rule Not Applied", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                _activityLogger.LogException("CreateWildcardFromPopupAsync", ex);
+            }
+            finally
+            {
+                lock (_popupLock)
+                {
+                    _isPopupVisible = false;
+                }
+
+                if (!IsDisposed && !Disposing && IsHandleCreated)
+                {
+                    BeginInvoke(new Action(ProcessNextPopup));
                 }
             }
         }
