@@ -250,6 +250,12 @@ public sealed class InMemoryFirewallBackend :
             return FirewallRuleCreationResult.Failure("Simulated rule creation failure.");
         }
 
+        // INetFwRule rejects '|' in these fields, like the real Windows Firewall.
+        if (definition.Name.Contains('|') || definition.Description?.Contains('|') == true)
+        {
+            return FirewallRuleCreationResult.Failure("The name or description contains '|'.");
+        }
+
         _rules.Add(new FirewallRuleSnapshot(
             definition.Name,
             definition.Description,

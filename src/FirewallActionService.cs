@@ -10,6 +10,8 @@ using System.Diagnostics;
 using System;
 using System.Threading;
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace MinimalFirewall
 {
@@ -751,9 +753,11 @@ namespace MinimalFirewall
 
         // One tag per wildcard definition. It still starts with the folder tag prefix, so
         // grouping and the "is a wildcard rule" checks keep working.
-        internal static string GetWildcardDescription(WildcardRule rule) =>
-            $"{MFWConstants.WildcardDescriptionPrefix}" +
-            string.Join(
+        // Windows Firewall rejects a description that contains '|', and a folder, port or address
+        // list can be long, so the definition is stored as a hash (same format as upstream).
+        internal static string GetWildcardDescription(WildcardRule rule)
+        {
+            string key = string.Join(
                 "|",
                 PathResolver.NormalizePath(rule.FolderPath),
                 string.IsNullOrWhiteSpace(rule.ExeName) ? "*" : rule.ExeName.Trim(),
@@ -761,8 +765,10 @@ namespace MinimalFirewall
                 rule.Protocol,
                 NormalizeAnyValue(rule.LocalPorts),
                 NormalizeAnyValue(rule.RemotePorts),
-                NormalizeAnyValue(rule.RemoteAddresses)) +
-            "]";
+                NormalizeAnyValue(rule.RemoteAddresses)).ToUpperInvariant();
+            string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+            return $"{MFWConstants.WildcardDescriptionPrefix}v2:{hash}]";
+        }
 
 
 
@@ -1986,7 +1992,13 @@ namespace MinimalFirewall
 
         public void UpdateWildcardRule(WildcardRule oldRule, WildcardRule newRule)
         {
-            _wildcardRuleService.UpdateRule(oldRule, newRule);
+            // Keep the old rules when the edit was refused: their definition is still the active one.
+            if (!_wildcardRuleService.UpdateRule(oldRule, newRule))
+            {
+                activityLogger.LogDebug($"[Wildcard] Edit of '{oldRule.FolderPath}' not applied: the definition no longer exists or another wildcard already covers '{newRule.FolderPath}' ({newRule.ExeName}).");
+                return;
+            }
+
             DeleteRulesForWildcard(oldRule);
             activityLogger.LogChange("Wildcard Rule Updated", newRule.FolderPath);
         }
@@ -2004,40 +2016,41 @@ namespace MinimalFirewall
             activityLogger.LogChange("Wildcard Definition Removed", rule.FolderPath);
         }
 
+        /// <summary>
+        /// Creates the firewall rules a wildcard definition asks for. Throws when any of them could
+        /// not be created, so the caller can show the blocked connection instead of hiding it.
+        /// </summary>
         public void ApplyWildcardMatch(string appPath, string serviceName, WildcardRule rule, bool servicesConfirmed = false)
         {
             // Never one rule for all of svchost: only a single known service, or the ones the user picked.
             if (SharedServiceHost.IsServiceHost(appPath) &&
                 SharedServiceHost.ServicesForAutomaticRule(appPath, serviceName, servicesConfirmed).Count == 0)
             {
-                activityLogger.LogDebug($"[ApplyWildcardMatch] Refused for shared svchost '{appPath}' (services: '{serviceName}'); no single service was chosen.");
-                return;
+                throw new InvalidOperationException($"No single service was chosen for the shared svchost '{appPath}' (services: '{serviceName}').");
             }
 
             if (!ParseActionString(rule.Action, out Actions parsedAction, out Directions parsedDirection))
             {
-                activityLogger.LogDebug($"[ApplyWildcardMatch] Invalid action string in wildcard rule for {rule.FolderPath}: {rule.Action}");
-                return;
+                throw new ArgumentException($"Invalid action '{rule.Action}' in the wildcard for {rule.FolderPath}.");
             }
+
+            if (!ValidationUtility.ValidatePortString(rule.LocalPorts, out string localPortError))
+            {
+                throw new ArgumentException($"Invalid local ports '{rule.LocalPorts}' in the wildcard for {rule.FolderPath}: {localPortError}");
+            }
+            if (!ValidationUtility.ValidatePortString(rule.RemotePorts, out string remotePortError))
+            {
+                throw new ArgumentException($"Invalid remote ports '{rule.RemotePorts}' in the wildcard for {rule.FolderPath}: {remotePortError}");
+            }
+            if (!ValidationUtility.ValidateAddressString(rule.RemoteAddresses, out string remoteAddressError))
+            {
+                throw new ArgumentException($"Invalid remote addresses '{rule.RemoteAddresses}' in the wildcard for {rule.FolderPath}: {remoteAddressError}");
+            }
+
+            var errors = new List<string>();
 
             void createRule(string baseName, Directions dir, Actions act, int protocol, string? serviceNameToUse)
             {
-                if (!ValidationUtility.ValidatePortString(rule.LocalPorts, out string localPortError))
-                {
-                    activityLogger.LogDebug($"[ApplyWildcardMatch] Invalid LocalPorts '{rule.LocalPorts}' in wildcard for {rule.FolderPath}. Rule '{baseName}' not created. Error: {localPortError}");
-                    return;
-                }
-                if (!ValidationUtility.ValidatePortString(rule.RemotePorts, out string remotePortError))
-                {
-                    activityLogger.LogDebug($"[ApplyWildcardMatch] Invalid RemotePorts '{rule.RemotePorts}' in wildcard for {rule.FolderPath}. Rule '{baseName}' not created. Error: {remotePortError}");
-                    return;
-                }
-                if (!ValidationUtility.ValidateAddressString(rule.RemoteAddresses, out string remoteAddressError))
-                {
-                    activityLogger.LogDebug($"[ApplyWildcardMatch] Invalid RemoteAddresses '{rule.RemoteAddresses}' in wildcard for {rule.FolderPath}. Rule '{baseName}' not created. Error: {remoteAddressError}");
-                    return;
-                }
-
                 // MFW prefix to protect wildcard generated rules
                 string safeName = baseName.StartsWith("MFW - ", StringComparison.OrdinalIgnoreCase) ? baseName : $"MFW - {baseName}";
 
@@ -2070,6 +2083,7 @@ namespace MinimalFirewall
                 catch (Exception ex)
                 {
                     activityLogger.LogException($"ApplyWildcardMatch-CreateRule-{baseName}", ex);
+                    errors.Add($"'{baseName}': {ex.Message}");
                 }
             }
 
@@ -2111,6 +2125,12 @@ namespace MinimalFirewall
                 {
                     ApplyRuleAction(ruleNameBase, rule.Action, (name, dir, act) => createRule(name, dir, act, rule.Protocol, sName));
                 }
+            }
+
+            if (errors.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    $"The wildcard for {rule.FolderPath} could not be applied to {appPath}. {string.Join(" ", errors)}");
             }
 
             activityLogger.LogChange("Wildcard Rule Applied", rule.Action + " for " + appPath);

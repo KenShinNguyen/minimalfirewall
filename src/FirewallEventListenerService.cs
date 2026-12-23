@@ -437,13 +437,18 @@ namespace MinimalFirewall
                     return;
                 }
 
-                if (CheckWildcardMatch(appPath, serviceName))
+                WildcardRule? wildcard = _wildcardRuleService.Match(appPath);
+                if (wildcard != null)
                 {
-                    ClearPendingNotification(appPath, direction);
-                    return;
-                }
+                    if (await TryApplyWildcardMatchAsync(appPath, serviceName, wildcard))
+                    {
+                        ClearPendingNotification(appPath, direction);
+                        return;
+                    }
 
-                if (await CheckAutoAllowTrustedAsync(appPath, direction))
+                    // The rule does not exist, so the app stays blocked: show the connection.
+                }
+                else if (await CheckAutoAllowTrustedAsync(appPath, direction))
                 {
                     ClearPendingNotification(appPath, direction);
                     return;
@@ -574,14 +579,12 @@ namespace MinimalFirewall
             return serviceName.Equals("Ssdpsrv", StringComparison.OrdinalIgnoreCase);
         }
 
-        private bool CheckWildcardMatch(string appPath, string serviceName)
+        /// <summary>
+        /// Handles a connection that matches a wildcard. Returns false when the user must decide
+        /// instead: the wildcard may not be applied automatically, or its rules were not created.
+        /// </summary>
+        internal async Task<bool> TryApplyWildcardMatchAsync(string appPath, string serviceName, WildcardRule matchingRule)
         {
-            WildcardRule? matchingRule = _wildcardRuleService.Match(appPath);
-            if (matchingRule == null)
-            {
-                return false;
-            }
-
             if (matchingRule.Action.StartsWith("Allow", StringComparison.OrdinalIgnoreCase))
             {
                 // A wildcard that covers svchost must not open every service in the process: with
@@ -600,13 +603,16 @@ namespace MinimalFirewall
                 }
 
                 // Firewall changes belong on the background queue, not the event listener thread.
-                BackgroundTaskService.EnqueueTask(new FirewallTask(
-                    FirewallTaskType.ApplyWildcardMatch,
-                    new ApplyWildcardMatchPayload { AppPath = appPath, ServiceName = serviceName, Rule = matchingRule },
-                    "Applying wildcard match..."));
+                bool applied = await BackgroundTaskService.ApplyWildcardMatchAsync(
+                    new ApplyWildcardMatchPayload { AppPath = appPath, ServiceName = serviceName, Rule = matchingRule });
+                if (!applied)
+                {
+                    _logAction($"[Wildcard] Could not apply the match for {appPath}; asking the user.");
+                    return false;
+                }
             }
 
-            // Further blocked events arrive while the rule is being created; do not raise popups for them.
+            // Events queued before the rule existed still arrive; do not raise popups for them.
             SnoozeNotificationsForApp(appPath, TimeSpan.FromSeconds(10));
             _logAction($"[EventListener] Suppressed popup: wildcard rule matches for {appPath}");
             return true;
@@ -879,7 +885,29 @@ namespace MinimalFirewall
 
         public void SnoozeNotificationsForApp(string appPath, TimeSpan duration)
         {
-            _snoozedApps[appPath] = DateTime.UtcNow.Add(duration);
+            // "Until restart" is TimeSpan.MaxValue, which would overflow DateTime.
+            DateTime now = DateTime.UtcNow;
+            DateTime until = duration >= DateTime.MaxValue - now ? DateTime.MaxValue : now.Add(duration);
+
+            // A short internal snooze must not end a longer one the user chose.
+            _snoozedApps.AddOrUpdate(appPath, until, (_, current) => current > until ? current : until);
+        }
+
+        internal bool IsSnoozed(string appPath)
+        {
+            if (!_snoozedApps.TryGetValue(appPath, out DateTime snoozeUntil))
+            {
+                return false;
+            }
+
+            if (DateTime.UtcNow < snoozeUntil)
+            {
+                return true;
+            }
+
+            // Remove only the expired value, not a snooze set in the meantime.
+            _snoozedApps.TryRemove(new KeyValuePair<string, DateTime>(appPath, snoozeUntil));
+            return false;
         }
 
         public void ClearAllSnoozes()
@@ -895,17 +923,7 @@ namespace MinimalFirewall
                 return false;
             }
 
-            if (_snoozedApps.TryGetValue(appPath, out DateTime snoozeUntil))
-            {
-                if (DateTime.UtcNow < snoozeUntil)
-                {
-                    return false;
-                }
-
-                _snoozedApps.TryRemove(appPath, out _);
-            }
-
-            return _isLockdownEnabled();
+            return !IsSnoozed(appPath) && _isLockdownEnabled();
         }
 
         private static string ParseDirectionFromCode(int directionCode)

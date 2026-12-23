@@ -37,6 +37,7 @@ namespace MinimalFirewall
         private readonly BlockingCollection<FirewallTask> _taskQueue = [];
         private readonly Task _worker;
         private readonly CancellationTokenSource _cancellationTokenSource = new();
+        private readonly CancellationToken _shutdownToken;
 
         // Dependencies
         private readonly FirewallActionsService _actionsService;
@@ -77,7 +78,28 @@ namespace MinimalFirewall
 
             _handlers = RegisterHandlers();
 
+            _shutdownToken = _cancellationTokenSource.Token;
             _worker = Task.Run(ProcessQueueAsync, _cancellationTokenSource.Token);
+        }
+
+        /// <summary>Applies a wildcard on the queue. Returns whether all its firewall rules were created.</summary>
+        internal async Task<bool> ApplyWildcardMatchAsync(ApplyWildcardMatchPayload payload)
+        {
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            EnqueueTask(new FirewallTask(FirewallTaskType.ApplyWildcardMatch, payload, "Applying wildcard match...")
+            {
+                Completion = completion
+            });
+
+            try
+            {
+                return await completion.Task.WaitAsync(_shutdownToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // The app is closing and the queue was abandoned.
+                return false;
+            }
         }
 
         public void EnqueueTask(FirewallTask task)
@@ -85,6 +107,7 @@ namespace MinimalFirewall
             // IsAddingCompleted itself throws if Dispose() raced ahead; rely on catches.
             if (_isDisposed)
             {
+                task.Completion?.TrySetResult(false);
                 return;
             }
 
@@ -100,6 +123,7 @@ namespace MinimalFirewall
 
             if (!added)
             {
+                task.Completion?.TrySetResult(false);
                 Interlocked.Decrement(ref _outstandingWork);
                 SignalIdleIfQuiescent();
                 return;
@@ -166,12 +190,14 @@ namespace MinimalFirewall
         {
             SafeInvoke(StatusChanged, task.Description, nameof(StatusChanged));
             TaskResult result = TaskResult.None;
+            bool succeeded = false;
 
             try
             {
                 if (_handlers.TryGetValue(task.TaskType, out var handler))
                 {
                     result = await handler.HandleAsync(task.Payload);
+                    succeeded = true;
                 }
                 else
                 {
@@ -220,6 +246,7 @@ namespace MinimalFirewall
                 SafeInvoke(QueueCountChanged, queueCount, nameof(QueueCountChanged));
                 Interlocked.Decrement(ref _outstandingWork);
                 SignalIdleIfQuiescent();
+                task.Completion?.TrySetResult(succeeded);
             }
         }
 
