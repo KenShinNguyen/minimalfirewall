@@ -55,6 +55,21 @@ public sealed class SharedServiceHostTests
         Assert.Equal(new[] { "Dnscache" }, SharedServiceHost.ServicesForDecision(pending));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("Unknown Service")]
+    public void UnknownServices_AreNotOfferedAsChoices(string services)
+    {
+        // The placeholder used to be split into two services, "Unknown" and "Service".
+        var pending = new PendingConnectionViewModel { AppPath = SvchostPath, ServiceName = services };
+
+        Assert.Empty(SharedServiceHost.SplitServices(services));
+        Assert.False(SharedServiceHost.HostsSeveralServices(pending));
+        Assert.True(SharedServiceHost.HasUnknownServices(pending));
+        Assert.False(SharedServiceHost.HasUnknownServices(new PendingConnectionViewModel { AppPath = SvchostPath, ServiceName = "Dnscache" }));
+        Assert.False(SharedServiceHost.HasUnknownServices(new PendingConnectionViewModel { AppPath = "app.exe" }));
+    }
+
     private const string SvchostPath = @"C:\Windows\System32\svchost.exe";
 
     [Theory]

@@ -98,6 +98,56 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
         Assert.True(service.TemporaryRuleStore.IsTracked(name));
     }
 
+    [Fact]
+    public async Task Expiry_WhenWindowsRefusesTheDeletion_TriesAgain()
+    {
+        const string name = "MFW - Temp Allow - app - Outbound - 5555";
+        var backend = new InMemoryFirewallBackend { FailMutations = true };
+        backend.Seed(Rule(name));
+        using var service = CreateService(backend);
+        service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "temporary_rules.json"));
+        service.TemporaryRuleRetryDelay = TimeSpan.FromMilliseconds(200);
+
+        Assert.True(service.TrackTemporaryRuleOrRollBack(name, DateTime.UtcNow, TimeSpan.Zero));
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Single(backend.Rules);
+        Assert.True(service.TemporaryRuleStore.IsTracked(name));
+
+        backend.FailMutations = false;
+        await WaitUntilAsync(() => !service.TemporaryRuleStore.IsTracked(name));
+
+        Assert.Empty(backend.Rules);
+    }
+
+    [Fact]
+    public async Task Startup_WhenAnExpiredRuleCannotBeDeleted_TriesAgain()
+    {
+        const string name = "MFW - Temp Allow - app - Outbound - 6666";
+        var backend = new InMemoryFirewallBackend { FailMutations = true };
+        backend.Seed(Rule(name));
+        using var service = CreateService(backend);
+        service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "temporary_rules.json"));
+        service.TemporaryRuleStore.Add(name, DateTime.UtcNow.AddMinutes(-1));
+        service.TemporaryRuleRetryDelay = TimeSpan.FromMilliseconds(200);
+
+        service.CleanupTemporaryRulesOnStartup();
+        Assert.Single(backend.Rules);
+        backend.FailMutations = false;
+        await WaitUntilAsync(() => !service.TemporaryRuleStore.IsTracked(name));
+
+        Assert.Empty(backend.Rules);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        for (int i = 0; i < 200 && !condition(); i++)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(condition());
+    }
+
     private TemporaryRuleManager UnwritableStore()
     {
         // The parent "directory" is a file, so the record can never be written.

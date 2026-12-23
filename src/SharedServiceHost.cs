@@ -7,8 +7,9 @@ namespace MinimalFirewall
     /// </summary>
     public static class SharedServiceHost
     {
+        /// <summary>The service names; none when the text is empty or the "unknown" placeholder.</summary>
         public static IReadOnlyList<string> SplitServices(string? serviceName) =>
-            string.IsNullOrWhiteSpace(serviceName)
+            string.IsNullOrWhiteSpace(serviceName) || serviceName.Trim().Equals(UnknownService, StringComparison.OrdinalIgnoreCase)
                 ? []
                 : serviceName.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -44,15 +45,17 @@ namespace MinimalFirewall
                 return services;
             }
 
-            if (services.Count == 0 || services.Any(s => s.Equals(UnknownService, StringComparison.OrdinalIgnoreCase) ||
-                                                         s.Equals("Unknown", StringComparison.OrdinalIgnoreCase) ||
-                                                         s == "*"))
+            if (services.Count == 0 || services.Contains("*"))
             {
                 return [];
             }
 
             return services.Count == 1 || servicesConfirmed ? services : [];
         }
+
+        /// <summary>An svchost.exe whose services could not be read.</summary>
+        public static bool HasUnknownServices(PendingConnectionViewModel pending) =>
+            IsServiceHost(pending.AppPath) && SplitServices(pending.ServiceName).Count == 0;
 
         public static bool HostsSeveralServices(PendingConnectionViewModel pending) =>
             SplitServices(pending.ServiceName).Count > 1;
