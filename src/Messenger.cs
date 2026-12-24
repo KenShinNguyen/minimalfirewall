@@ -109,6 +109,11 @@ namespace DarkModeForms
             form.BackColor = Theme.Colors.Background;
             form.ForeColor = Theme.Colors.TextInactive;
 
+            // Scale the width with the display: a fixed pixel width leaves room for only a word or
+            // two per line at 200%. Set before the buttons and text below are laid out against it.
+            int dialogWidth = Math.Min(form.LogicalToDeviceUnits(460), Screen.FromControl(form).WorkingArea.Width - 40);
+            form.ClientSize = new Size(dialogWidth, form.ClientSize.Height);
+
             Font systemFont = SystemFonts.DefaultFont;
             int fontHeight = systemFont.Height;
 
@@ -204,7 +209,7 @@ namespace DarkModeForms
 
             #endregion Prompt Text
 
-            form.ClientSize = new Size(340, bottomPanel.Height + promptHeight + 20);
+            form.ClientSize = new Size(dialogWidth, bottomPanel.Height + promptHeight + 20);
 
             #region Keyboard Shortcuts
 
