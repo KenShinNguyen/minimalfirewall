@@ -53,30 +53,29 @@ namespace MinimalFirewall
         public static string DescribeIgnoredData(IgnoredProtectedData ignored)
         {
             // Settings saved next to the executable win over the ProgramData folder on the next
-            // start, so repairing the permissions alone would not bring the old settings back.
+            // start, so a new protected folder alone would not be used.
             string moveAway = ignored.ActiveRootIsExeDirectory
-                ? $"4. Move settings.json out of {ignored.ActiveRoot}, or it will be used again.\n5. Start Minimal Firewall.\n\n"
-                : "4. Start Minimal Firewall.\n\n";
+                ? $"\n4. Move settings.json out of {ignored.ActiveRoot}, or it will be used instead of the new folder."
+                : string.Empty;
 
             return
                 "Your settings and wildcard rules in\n" + ignored.Directory + "\nare NOT being used, because other programs can change them:\n" +
                 ignored.Problem + "\n\n" +
                 "Nothing in that folder was deleted. Minimal Firewall now uses\n" + ignored.ActiveRoot + "\n\n" +
                 "This usually happens after choosing Continue when File Explorer offered permanent access to the folder.\n\n" +
-                "To use those settings again:\n" +
+                "To protect the folder again, use Settings \u2192 Protection \u2192 Install to Program Files. It renames the old folder, " +
+                "deletes nothing, and creates a new protected one with the settings used now.\n\n" +
+                "To get the old settings or wildcard rules back after that:\n" +
                 "1. Exit Minimal Firewall.\n" +
-                "2. Check wildcard_rules.json and trusted_publishers.json in the folder: other programs may have added entries. " +
-                "If you did not create the folder with \"Install to Program Files\", do not trust it.\n" +
-                "3. In the folder's advanced security settings, make Administrators the owner and remove every account except SYSTEM and Administrators, " +
-                "also from the files in it.\n" +
-                moveAway +
-                "To keep the current settings instead, rename or delete that folder; this message then stops.";
+                "2. Check the files in the renamed folder: other programs may have added entries.\n" +
+                "3. As administrator, copy (do not move) the ones you trust into the new folder." +
+                moveAway;
         }
 
         /// <summary>Shorter form for the settings tab.</summary>
         public static string SummarizeIgnoredData(IgnoredProtectedData ignored) =>
             "\u26A0 The settings and wildcard rules in " + ignored.Directory + " are not being used, because other programs can change them:\n" +
             ignored.Problem + "\n" +
-            "Minimal Firewall now uses " + ignored.ActiveRoot + ". The message shown at startup explains how to restore them.";
+            "Minimal Firewall now uses " + ignored.ActiveRoot + ". The message shown at startup explains how to get them back.";
     }
 }

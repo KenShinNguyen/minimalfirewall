@@ -370,11 +370,11 @@ namespace MinimalFirewall
             string ignoredText = ignored != null ? SettingsFolderAccess.SummarizeIgnoredData(ignored) : string.Empty;
 
             locationWarningLabel.Text = string.Join("\n\n", new[] { ignoredText, locationText }.Where(text => text.Length > 0));
-            bool showLabel = warn || ignored != null;
-            locationWarningLabel.Visible = showLabel;
-            installButton.Visible = warn;
-            locationWarningLabel.Parent?.Visible = showLabel;
-            installButton.Parent?.Visible = warn;
+            bool showWarning = warn || ignored != null;
+            locationWarningLabel.Visible = showWarning;
+            installButton.Visible = showWarning; // installing also replaces the unprotected ProgramData folder
+            locationWarningLabel.Parent?.Visible = showWarning;
+            installButton.Parent?.Visible = showWarning;
         }
 
         private void InstallButton_Click(object? sender, EventArgs e) => RunSecureInstall(requestStartWithWindows: false);
@@ -396,6 +396,20 @@ namespace MinimalFirewall
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);
             if (confirm != DialogResult.Yes)
+            {
+                return;
+            }
+
+            // Setting the folder aside is the user's decision: it may hold rules of an earlier install.
+            bool setAsideDataFolder = SecureInstallService.DataDirectoryNeedsSettingAside();
+            if (setAsideDataFolder && Messenger.MessageBox(
+                    ConfigPathManager.GetProtectedDataDirectory() + "\nalready exists, and other programs can change it, " +
+                    "so its files cannot be trusted.\n\n" +
+                    "Minimal Firewall can rename that folder and create a new, protected one with the settings and rules " +
+                    "you are using now. Nothing is deleted: the old files stay in the renamed folder.\n\nContinue?",
+                    "Install to Program Files",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning) != DialogResult.Yes)
             {
                 return;
             }
@@ -436,7 +450,8 @@ namespace MinimalFirewall
                 currentExe,
                 configRoot,
                 startWithWindows,
-                carryOverAutoAllow);
+                carryOverAutoAllow,
+                setAsideDataFolder);
             _activityLogger.LogChange("Install to Program Files", result.Succeeded ? $"Installed to {result.InstalledExePath}" : result.Message);
 
             if (!result.Succeeded || result.InstalledExePath == null)

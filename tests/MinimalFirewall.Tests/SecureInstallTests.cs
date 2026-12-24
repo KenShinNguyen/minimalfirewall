@@ -111,6 +111,86 @@ public sealed class SecureInstallTests : IDisposable
     }
 
     [Fact]
+    public void Install_SettingAsideAnUnprotectedDataFolder_KeepsItAndUsesTheCurrentSettings()
+    {
+        PlantUnprotectedDataFolder();
+
+        var result = Run(checkData: SecureUnlessPlanted, setAside: true);
+
+        Assert.True(result.Succeeded, result.Message);
+        // Nothing from the old folder is trusted, but nothing in it is lost either.
+        Assert.Equal("{\"StartOnSystemStartup\":true}", File.ReadAllText(Path.Combine(_dataDir, "settings.json")));
+        Assert.Equal("[]", File.ReadAllText(Path.Combine(_dataDir, "wildcard_rules.json")));
+        Assert.False(File.Exists(Path.Combine(_dataDir, "planted.txt")));
+        string backup = Assert.Single(DataFolderBackups());
+        Assert.Equal("planted-settings", File.ReadAllText(Path.Combine(backup, "settings.json")));
+        Assert.Equal("planted-rules", File.ReadAllText(Path.Combine(backup, "wildcard_rules.json")));
+        Assert.Contains(backup, result.Message);
+    }
+
+    [Fact]
+    public void Install_SettingAsideTheFolderInUse_CopiesTheSettingsFromIt()
+    {
+        PlantUnprotectedDataFolder();
+
+        var result = Run(checkData: SecureUnlessPlanted, setAside: true, carryOver: false, configRoot: _dataDir);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal("planted-settings", File.ReadAllText(Path.Combine(_dataDir, "settings.json")));
+        Assert.False(File.Exists(Path.Combine(_dataDir, "wildcard_rules.json")));
+        Assert.Single(DataFolderBackups());
+    }
+
+    [Theory]
+    [InlineData(true)] // the new data folder is not protected either, e.g. because of its parent
+    [InlineData(false)] // the final check of the installed executable fails
+    public void Install_FailingAfterSettingTheDataFolderAside_PutsItBack(bool dataFails)
+    {
+        PlantUnprotectedDataFolder();
+
+        var result = Run(
+            checkData: dataFails ? _ => LocationSecurityResult.Insecure("Users can rename it.") : SecureUnlessPlanted,
+            checkExe: path => dataFails || path.EndsWith(".new", StringComparison.Ordinal)
+                ? LocationSecurityResult.Secure
+                : LocationSecurityResult.Insecure("Users can modify it."),
+            setAside: true);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("planted-settings", File.ReadAllText(Path.Combine(_dataDir, "settings.json")));
+        Assert.True(File.Exists(Path.Combine(_dataDir, "planted.txt")));
+        Assert.Empty(DataFolderBackups());
+    }
+
+    [Fact]
+    public void Install_ProtectedDataFolder_IsNeverSetAside()
+    {
+        Directory.CreateDirectory(_dataDir);
+        File.WriteAllText(Path.Combine(_dataDir, "settings.json"), "{\"protected\":true}");
+
+        var result = Run(setAside: true);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal("{\"protected\":true}", File.ReadAllText(Path.Combine(_dataDir, "settings.json")));
+        Assert.Empty(DataFolderBackups());
+    }
+
+    private void PlantUnprotectedDataFolder()
+    {
+        Directory.CreateDirectory(_dataDir);
+        File.WriteAllText(Path.Combine(_dataDir, "planted.txt"), "planted");
+        File.WriteAllText(Path.Combine(_dataDir, "settings.json"), "planted-settings");
+        File.WriteAllText(Path.Combine(_dataDir, "wildcard_rules.json"), "planted-rules");
+    }
+
+    private static LocationSecurityResult SecureUnlessPlanted(string directory) =>
+        File.Exists(Path.Combine(directory, "planted.txt"))
+            ? LocationSecurityResult.Insecure("Users can add or replace files in it.")
+            : LocationSecurityResult.Secure;
+
+    private string[] DataFolderBackups() =>
+        Directory.GetDirectories(Path.GetDirectoryName(_dataDir)!, "MinimalFirewall.old-*");
+
+    [Fact]
     public void Install_FailingAfterTheSwap_RestoresThePreviousExecutableAndRemovesCopiedFiles()
     {
         Directory.CreateDirectory(_installDir);
@@ -268,10 +348,12 @@ public sealed class SecureInstallTests : IDisposable
         Func<string, LocationSecurityResult>? checkData = null,
         Func<string, bool>? enableStartup = null,
         bool carryOver = true,
-        Func<string, LocationSecurityResult>? checkInstallDir = null)
+        Func<string, LocationSecurityResult>? checkInstallDir = null,
+        bool setAside = false,
+        string? configRoot = null)
         => SecureInstallService.Install(
             _exe,
-            _portableDir,
+            configRoot ?? _portableDir,
             _installDir,
             _dataDir,
             startWithWindows,
@@ -289,5 +371,6 @@ public sealed class SecureInstallTests : IDisposable
             },
             enableStartup ?? (_ => true),
             carryOver,
-            checkInstallDir ?? (_ => LocationSecurityResult.Secure));
+            checkInstallDir ?? (_ => LocationSecurityResult.Secure),
+            setAside);
 }
