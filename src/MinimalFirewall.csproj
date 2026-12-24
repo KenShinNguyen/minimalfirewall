@@ -50,7 +50,7 @@
 	<ItemGroup>
 		<PackageReference Include="System.Management" Version="10.0.5" />
 		<!-- Bans Debug.WriteLine: it is compiled out of Release builds, so errors logged with it vanished. -->
-		<PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4">
+		<PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0">
 			<PrivateAssets>all</PrivateAssets>
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
 		</PackageReference>
