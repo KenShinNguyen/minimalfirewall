@@ -344,7 +344,8 @@ namespace MinimalFirewall
 
         /// <summary>
         /// Shows a warning and the install button when a standard user could change the
-        /// executable or the configuration this elevated process trusts.
+        /// executable or the configuration this elevated process trusts, and says so when settings
+        /// in the ProgramData folder are not used for that reason.
         /// </summary>
         private void UpdateLocationWarning()
         {
@@ -358,15 +359,21 @@ namespace MinimalFirewall
                 : null;
 
             bool warn = problem != null;
-            locationWarningLabel.Text = warn
+            string locationText = warn
                 ? "\u26A0 Other programs can change Minimal Firewall's files without a UAC prompt:\n" +
                   problem + "\n" +
                   "They could replace the program or add their own trust rules. Install to Program Files to protect them. " +
                   "\"Start with Windows\" stays off until then."
                 : string.Empty;
-            locationWarningLabel.Visible = warn;
+
+            var ignored = ConfigPathManager.GetIgnoredProtectedData();
+            string ignoredText = ignored != null ? SettingsFolderAccess.SummarizeIgnoredData(ignored) : string.Empty;
+
+            locationWarningLabel.Text = string.Join("\n\n", new[] { ignoredText, locationText }.Where(text => text.Length > 0));
+            bool showLabel = warn || ignored != null;
+            locationWarningLabel.Visible = showLabel;
             installButton.Visible = warn;
-            locationWarningLabel.Parent?.Visible = warn;
+            locationWarningLabel.Parent?.Visible = showLabel;
             installButton.Parent?.Visible = warn;
         }
 
@@ -794,12 +801,41 @@ namespace MinimalFirewall
             // The folder this copy actually uses: next to the exe (portable), %LocalAppData% or
             // the protected ProgramData folder.
             string configPath = ConfigPathManager.GetActiveRootDirectory();
+            if (!SettingsFolderAccess.CanOpenInExplorer(configPath, ConfigPathManager.GetProtectedDataDirectory()))
+            {
+                OfferToCopyFolderPath(configPath);
+                return;
+            }
+
             if (!Directory.Exists(configPath))
             {
                 Directory.CreateDirectory(configPath);
             }
 
             OpenLink(configPath, "settings folder");
+        }
+
+        private static void OfferToCopyFolderPath(string folder)
+        {
+            var answer = Messenger.MessageBox(
+                SettingsFolderAccess.DescribeProtectedFolder(folder),
+                "Settings folder",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information);
+            if (answer != DialogResult.Yes)
+            {
+                return;
+            }
+
+            try
+            {
+                Clipboard.SetText(folder);
+            }
+            catch (System.Runtime.InteropServices.ExternalException ex)
+            {
+                // Another program is holding the clipboard.
+                Messenger.MessageBox($"Could not copy the path.\n\nError: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void CheckForUpdatesButton_Click(object? sender, EventArgs e)
