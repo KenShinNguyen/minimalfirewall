@@ -59,6 +59,7 @@ The program is designed to be intuitive. For a concise user guide, see the [wiki
     
 - **Portable:** Minimal Firewall is a single executable that requires no installation. All rules are native to Windows Firewall, so no custom drivers or services are left behind.
     - Minimal Firewall runs with administrator rights. If its executable or settings sit in a folder other programs can write to (Downloads, Desktop, a folder made under `C:\`), any program could replace it or add its own trust rules without a UAC prompt. Settings → Protection then shows a warning and **Install to Program Files**, which copies the executable to `%ProgramFiles%\MinimalFirewall` and the settings to `%ProgramData%\MinimalFirewall` (only SYSTEM and Administrators can change either). **Start with Windows** (an elevated logon task) can only be turned on for a protected copy. If `%ProgramData%\MinimalFirewall` already exists and other programs can change it (for example after clicking **Continue** on Explorer's permission prompt for it), the installer offers to rename it to `MinimalFirewall.old-<date>` and create a new protected folder; the old files are kept.
+    - If File Explorer offers to "permanently get access" to `%ProgramData%\MinimalFirewall`, choose Cancel: Continue lets every program you run change the folder, and Minimal Firewall then stops using the settings in it (it says so at startup and explains how to get them back).
     
 
 

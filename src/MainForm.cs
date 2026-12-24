@@ -310,6 +310,9 @@ namespace MinimalFirewall
             settingsControl1.LoadSettingsToUI();
             SetupAutoRefreshTimer();
             UpdateIconColumnVisibility();
+
+            // Last, so an unanswered message does not hold up the protection started above.
+            WarnAboutIgnoredProtectedData();
         }
 
         private void FadeTimer_Tick(object? sender, EventArgs e)
@@ -1098,6 +1101,26 @@ namespace MinimalFirewall
                 location.Problem + "\n\n" +
                 "Use Settings \u2192 Protection \u2192 Install to Program Files, then turn \"Start with Windows\" on again.",
                 "Start with Windows",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+
+        /// <summary>
+        /// Settings and wildcard rules in the ProgramData folder are skipped once other programs can
+        /// change them. Without a message they would just seem to have disappeared.
+        /// </summary>
+        private void WarnAboutIgnoredProtectedData()
+        {
+            var ignored = ConfigPathManager.GetIgnoredProtectedData();
+            if (ignored == null || IsDisposed || _isWindowsShuttingDown)
+            {
+                return;
+            }
+
+            _activityLogger.LogChange("Settings folder", $"{ignored.Directory} was not used: it is not protected. {ignored.Problem} Using {ignored.ActiveRoot}.");
+            Messenger.MessageBox(
+                SettingsFolderAccess.DescribeIgnoredData(ignored),
+                "Settings not used",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
         }

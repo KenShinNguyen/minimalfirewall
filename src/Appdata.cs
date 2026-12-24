@@ -3,6 +3,16 @@ using System.IO;
 
 namespace MinimalFirewall
 {
+    /// <summary>
+    /// The ProgramData folder holds settings, but they are not used because other programs can
+    /// change them. <paramref name="ActiveRoot"/> is the folder used instead.
+    /// </summary>
+    internal sealed record IgnoredProtectedData(
+        string Directory,
+        string Problem,
+        string ActiveRoot,
+        bool ActiveRootIsExeDirectory);
+
     internal static class ConfigPathManager
     {
         private static readonly string _exeDirectory = Path.GetDirectoryName(Environment.ProcessPath)!;
@@ -41,6 +51,15 @@ namespace MinimalFirewall
 
         // read/write settings logic
         private static readonly string _activeRootDirectory = DetermineActivePath();
+
+        // Determined together with the folder above, before this run saves any settings of its own.
+        private static readonly IgnoredProtectedData? _ignoredProtectedData = FindIgnoredProtectedData(
+            _activeRootDirectory,
+            _exeDirectory,
+            _protectedDataDirectory,
+            SecureInstallService.InstallDirectory,
+            File.Exists,
+            directory => SecureLocationInspector.CheckDataDirectory(directory, TrustFileNames));
 
         private static string DetermineActivePath() =>
             ChooseActiveRoot(
@@ -81,6 +100,50 @@ namespace MinimalFirewall
 
             return exeDirectory;
         }
+
+        /// <summary>
+        /// Tells whether <see cref="ChooseActiveRoot"/> passed over settings in the ProgramData
+        /// folder because that folder is no longer protected. Null when there is nothing to report,
+        /// including for a portable copy, which never uses that folder.
+        ///
+        /// The installed copy is reported even with settings.json next to it: the first start after
+        /// the folder lost its protection saves one there, and later starts would otherwise look
+        /// like portable mode and stay silent.
+        /// </summary>
+        internal static IgnoredProtectedData? FindIgnoredProtectedData(
+            string activeRoot,
+            string exeDirectory,
+            string protectedDataDirectory,
+            string installDirectory,
+            Func<string, bool> fileExists,
+            Func<string, LocationSecurityResult> checkProtected)
+        {
+            if (PathsEqual(activeRoot, protectedDataDirectory) ||
+                !fileExists(Path.Combine(protectedDataDirectory, "settings.json")))
+            {
+                return null;
+            }
+
+            if (fileExists(Path.Combine(exeDirectory, "settings.json")) && !PathsEqual(exeDirectory, installDirectory))
+            {
+                return null;
+            }
+
+            var check = checkProtected(protectedDataDirectory);
+            return check.IsSecure
+                ? null
+                : new IgnoredProtectedData(
+                    protectedDataDirectory,
+                    check.Problem ?? "Its permissions could not be verified.",
+                    activeRoot,
+                    PathsEqual(activeRoot, exeDirectory));
+        }
+
+        internal static bool PathsEqual(string left, string right) =>
+            string.Equals(
+                Path.TrimEndingDirectorySeparator(left),
+                Path.TrimEndingDirectorySeparator(right),
+                StringComparison.OrdinalIgnoreCase);
 
         private static readonly List<string> _managedConfigFiles =
         [
@@ -123,6 +186,9 @@ namespace MinimalFirewall
         public static string GetStandardAppDataDirectory() => _standardAppDataDirectory;
         public static string GetProtectedDataDirectory() => _protectedDataDirectory;
         public static string GetActiveRootDirectory() => _activeRootDirectory;
+
+        /// <summary>Settings in the ProgramData folder that this run does not use, or null.</summary>
+        public static IgnoredProtectedData? GetIgnoredProtectedData() => _ignoredProtectedData;
 
         public static bool IsPortableMode() => string.Equals(_activeRootDirectory, _exeDirectory, StringComparison.OrdinalIgnoreCase);
 
