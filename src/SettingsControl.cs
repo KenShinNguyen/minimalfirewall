@@ -393,6 +393,20 @@ namespace MinimalFirewall
                 return;
             }
 
+            // Setting the folder aside is the user's decision: it may hold rules of an earlier install.
+            bool setAsideDataFolder = SecureInstallService.DataDirectoryNeedsSettingAside();
+            if (setAsideDataFolder && Messenger.MessageBox(
+                    ConfigPathManager.GetProtectedDataDirectory() + "\nalready exists, and other programs can change it, " +
+                    "so its files cannot be trusted.\n\n" +
+                    "Minimal Firewall can rename that folder and create a new, protected one with the settings and rules " +
+                    "you are using now. Nothing is deleted: the old files stay in the renamed folder.\n\nContinue?",
+                    "Install to Program Files",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning) != DialogResult.Yes)
+            {
+                return;
+            }
+
             // Write pending changes first so the copy carries them.
             SaveSettingsFromUI();
 
@@ -429,7 +443,8 @@ namespace MinimalFirewall
                 currentExe,
                 configRoot,
                 startWithWindows,
-                carryOverAutoAllow);
+                carryOverAutoAllow,
+                setAsideDataFolder);
             _activityLogger.LogChange("Install to Program Files", result.Succeeded ? $"Installed to {result.InstalledExePath}" : result.Message);
 
             if (!result.Succeeded || result.InstalledExePath == null)

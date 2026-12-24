@@ -24,7 +24,8 @@ namespace MinimalFirewall
             string currentExePath,
             string currentConfigRoot,
             bool startWithWindows,
-            bool carryOverAutoAllowEntries)
+            bool carryOverAutoAllowEntries,
+            bool setAsideUnprotectedDataDirectory)
             => Install(
                 currentExePath,
                 currentConfigRoot,
@@ -36,7 +37,20 @@ namespace MinimalFirewall
                 SecureDirectory.TryCreateAdminOnly,
                 exePath => new StartupService(exePath).SetStartup(true),
                 carryOverAutoAllowEntries,
-                directory => SecureLocationInspector.CheckDirectory(directory));
+                directory => SecureLocationInspector.CheckDirectory(directory),
+                setAsideUnprotectedDataDirectory);
+
+        /// <summary>
+        /// Whether the data folder already exists but other programs can change it. Explorer causes
+        /// this: "Continue" on its "You don't currently have permission" prompt gives the signed-in
+        /// user permanent access. The install then needs the user's consent to set the folder aside.
+        /// </summary>
+        public static bool DataDirectoryNeedsSettingAside()
+        {
+            string directory = ConfigPathManager.GetProtectedDataDirectory();
+            return Directory.Exists(directory) &&
+                   !SecureLocationInspector.CheckDataDirectory(directory, ConfigPathManager.TrustFileNames).IsSecure;
+        }
 
         /// <summary>
         /// Order matters: everything that can fail is checked and staged before anything that is
@@ -47,6 +61,11 @@ namespace MinimalFirewall
         /// (4) only then is an existing executable backed up and replaced, and the staged files
         /// moved into place. A failure in step 4 puts the previous executable back and removes the
         /// files this run added. The protected data folder itself is never deleted.
+        ///
+        /// With <paramref name="setAsideUnprotectedDataDirectory"/>, a data folder other programs can
+        /// change is renamed and a new admin-only one takes its place. Tightening its permissions in
+        /// place would not do: files planted in it before would then count as protected. The rename
+        /// is undone when the install fails.
         /// </summary>
         internal static SecureInstallResult Install(
             string currentExePath,
@@ -59,13 +78,15 @@ namespace MinimalFirewall
             Func<string, bool> createAdminOnlyDirectory,
             Func<string, bool> enableStartup,
             bool carryOverAutoAllowEntries = true,
-            Func<string, LocationSecurityResult>? checkInstallDirectory = null)
+            Func<string, LocationSecurityResult>? checkInstallDirectory = null,
+            bool setAsideUnprotectedDataDirectory = false)
         {
             var staged = new List<(string Staging, string Target)>();
             var committed = new List<string>();
             string? exeStaging = null;
             string? exeBackup = null;
             string? targetExe = null;
+            string? dataBackup = null;
             bool exeReplaced = false;
             bool succeeded = false;
             try
@@ -106,6 +127,20 @@ namespace MinimalFirewall
                 // may hold planted files.
                 bool created = createAdminOnlyDirectory(dataDirectory);
                 var dataCheck = checkDataDirectory(dataDirectory);
+                if (!dataCheck.IsSecure && !created && setAsideUnprotectedDataDirectory)
+                {
+                    string backup = GetFreeBackupPath(dataDirectory);
+                    Directory.Move(dataDirectory, backup);
+                    dataBackup = backup;
+                    if (PathsEqual(currentConfigRoot, dataDirectory))
+                    {
+                        currentConfigRoot = backup; // the settings in use moved with the folder
+                    }
+
+                    created = createAdminOnlyDirectory(dataDirectory);
+                    dataCheck = checkDataDirectory(dataDirectory);
+                }
+
                 if (!dataCheck.IsSecure)
                 {
                     return new SecureInstallResult(false, null,
@@ -200,6 +235,9 @@ namespace MinimalFirewall
                         : created || copied > 0
                             ? $"Settings and rules were copied to {dataDirectory} ({copied} file(s))."
                             : $"Settings will be stored in {dataDirectory}.") +
+                    (dataBackup != null
+                        ? $"\nThe previous folder, which other programs could change, was kept as {dataBackup}."
+                        : string.Empty) +
                     (startWithWindows
                         ? startupMoved
                             ? "\n\"Start with Windows\" now starts the installed copy."
@@ -240,11 +278,45 @@ namespace MinimalFirewall
                     {
                         RestoreExecutable(targetExe, exeBackup);
                     }
+
+                    if (dataBackup != null)
+                    {
+                        RestoreDataDirectory(dataDirectory, dataBackup);
+                    }
                 }
                 else if (exeBackup != null)
                 {
                     TryDelete(exeBackup);
                 }
+            }
+        }
+
+        private static string GetFreeBackupPath(string directory)
+        {
+            string baseName = $"{Path.TrimEndingDirectorySeparator(directory)}.old-{DateTime.Now:yyyyMMdd-HHmmss}";
+            string candidate = baseName;
+            for (int i = 2; Path.Exists(candidate); i++)
+            {
+                candidate = $"{baseName}-{i}";
+            }
+
+            return candidate;
+        }
+
+        private static void RestoreDataDirectory(string directory, string backup)
+        {
+            try
+            {
+                if (Directory.Exists(directory))
+                {
+                    Directory.Delete(directory); // only when empty: this run's files are gone by now
+                }
+
+                Directory.Move(backup, directory);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Report($"[WARN] Could not move {backup} back to {directory}: {ex.Message}");
             }
         }
 
