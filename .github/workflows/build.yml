@@ -64,11 +64,11 @@ jobs:
         if: success()
         shell: pwsh
         env:
-          # Baseline: main @ 28cb8b8d (CI Run #180, 298 tests, artifact coverage-cobertura-180).
-          # Measured: 21.14% lines (2,522/11,931) / 17.86% branches (1,048/5,867).
-          # Phase 6A floor: 19% lines / 15% branches; headroom: 2.14 / 2.86 points.
-          MIN_LINE_COVERAGE: "19"
-          MIN_BRANCH_COVERAGE: "15"
+          # Baseline: main @ 2ea51001 (CI Run #329, 906 tests, artifact coverage-cobertura-329).
+          # Measured: 32.51% lines (5,429/16,702) / 32.91% branches (2,882/8,756).
+          # Floor: 30% lines / 30% branches; headroom: 2.51 / 2.91 points.
+          MIN_LINE_COVERAGE: "30"
+          MIN_BRANCH_COVERAGE: "30"
         run: .github/scripts/write-coverage-summary.ps1
 
       - name: Upload Cobertura coverage artifact
