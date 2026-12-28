@@ -26,7 +26,8 @@ public sealed class ArchitectureBoundaryTests
         "WindowsFirewallRuleQueryBackend.cs",
         "WindowsFirewallRuleUpdateBackend.cs",
         "WindowsSystemFirewallRuleBackend.cs",
-        "WindowsFirewallProfileGuardBackend.cs"
+        "WindowsFirewallProfileGuardBackend.cs",
+        "WindowsTemporaryRuleExpiryBackend.cs"
     };
 
     private static readonly string[] ConcreteWindowsBackends =

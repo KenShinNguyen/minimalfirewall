@@ -67,6 +67,7 @@
     <Compile Include="../../src/SafeAsyncRunner.cs" Link="src/SafeAsyncRunner.cs" />
     <Compile Include="../../src/SharedServiceHost.cs" Link="src/SharedServiceHost.cs" />
     <Compile Include="../../src/SlidingCache.cs" Link="src/SlidingCache.cs" />
+    <Compile Include="../../src/TemporaryGrantExpiryDefinition.cs" Link="src/TemporaryGrantExpiryDefinition.cs" />
     <Compile Include="../../src/TypedObjects.cs" Link="src/TypedObjects.cs" />
     <Compile Include="../../src/WildcardAction.cs" Link="src/WildcardAction.cs" />
     <Compile Include="../../src/WfpAuditPolicyCoordinator.cs" Link="src/WfpAuditPolicyCoordinator.cs" />
@@ -85,6 +86,7 @@
     <Compile Include="../MinimalFirewall.Tests/RotatingFileAppLoggerTests.cs" Link="Tests/RotatingFileAppLoggerTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/SafeAsyncRunnerTests.cs" Link="Tests/SafeAsyncRunnerTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/SharedServiceHostTests.cs" Link="Tests/SharedServiceHostTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/TemporaryGrantExpiryDefinitionTests.cs" Link="Tests/TemporaryGrantExpiryDefinitionTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/TypedObjectRangeTests.cs" Link="Tests/TypedObjectRangeTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/WfpAuditPolicyCoordinatorTests.cs" Link="Tests/WfpAuditPolicyCoordinatorTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/WfpAuditPolicyLeaseTests.cs" Link="Tests/WfpAuditPolicyLeaseTests.cs" />

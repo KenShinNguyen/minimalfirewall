@@ -45,6 +45,10 @@ namespace MinimalFirewall
         public FirewallSentryService SentryService => sentryService;
 
         private readonly PublisherWhitelistService _whitelistService = whitelistService;
+        // Test seam: unit tests never register an operating-system task.
+        internal Action<Guid, DateTime, Action> ArmTemporaryExpiry { get; set; } =
+            WindowsTemporaryRuleExpiryBackend.ArmAndWrite;
+
         private TemporaryRuleManager _temporaryRuleManager = new();
 
         /// <summary>Where temporary rule expiries are kept; replaceable for tests.</summary>
@@ -165,8 +169,30 @@ namespace MinimalFirewall
                 string.IsNullOrWhiteSpace(result.Error) ? message : $"{message} {result.Error}");
         }
 
-        internal const string TemporaryRulePrefix = "MFW - Temp Allow - ";
+        internal const string TemporaryRulePrefix = TemporaryGrantExpiryDefinition.RulePrefix;
         internal const string TemporaryAllowAllRulePrefix = TemporaryRulePrefix + "All Outbound - ";
+
+        // The tracking file and display names are not authority to delete an unrelated Windows rule.
+        private FirewallRuleLifecycleOperationResult DeleteOwnedTemporaryRules(IReadOnlyCollection<string> names, string? marker = null)
+        {
+            var query = _ruleQueryBackend.GetAllRuleSnapshots();
+            if (!query.Succeeded || query.Value == null || query.RuleFailures.Count > 0)
+                return FirewallRuleLifecycleOperationResult.Failure(query.Error ?? "Incomplete firewall rule inventory.", query.Exception);
+
+            var targets = names.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var owned = query.Value.Where(r => targets.Contains(r.Name) && r.IsAllow &&
+                r.Name.StartsWith(TemporaryRulePrefix, StringComparison.OrdinalIgnoreCase) &&
+                (r.Grouping == MFWConstants.MainRuleGroup || r.Grouping == "Minimal Firewall") &&
+                (marker == null || r.Description == marker) &&
+                (TemporaryGrantExpiryDefinition.HasMatchingIdentity(r.Name, r.Description) ||
+                 // Compatibility for pre-task rules with the old, non-bracketed names.
+                 (!r.Name.EndsWith(']') &&
+                  (r.Description == "Temporarily allowed by Minimal Firewall." ||
+                   r.Description == "Temporarily allows all outbound traffic." ||
+                   r.Description == "Limited to one remote address because the Windows service was unknown." ||
+                   (r.Description.Length == 0 && r.ServiceName.Length > 0))))).ToList();
+            return owned.Count == 0 ? FirewallRuleLifecycleOperationResult.Success() : _ruleLifecycleBackend.DeleteExactRules(owned);
+        }
 
         public void CleanupTemporaryRulesOnStartup()
         {
@@ -181,7 +207,7 @@ namespace MinimalFirewall
             if (expiredRules.Count != 0)
             {
                 var ruleNamesToRemove = expiredRules.Keys.ToList();
-                var result = _ruleLifecycleBackend.DeleteByName(ruleNamesToRemove);
+                var result = DeleteOwnedTemporaryRules(ruleNamesToRemove);
                 if (!result.Succeeded)
                 {
                     LogLifecycleFailure(result, "CleanupTemporaryRulesOnStartup failed.");
@@ -232,7 +258,7 @@ namespace MinimalFirewall
                 return;
             }
 
-            var result = _ruleLifecycleBackend.DeleteByName(orphans);
+            var result = DeleteOwnedTemporaryRules(orphans);
             if (!result.Succeeded)
             {
                 LogLifecycleFailure(result, "RemoveOrphanedTemporaryRules failed.");
@@ -283,7 +309,7 @@ namespace MinimalFirewall
             }
 
             // Keep the tracking records when deletion fails, so a later startup can retry.
-            var result = _ruleLifecycleBackend.DeleteByName(names);
+            var result = DeleteOwnedTemporaryRules(names);
             if (!result.Succeeded)
             {
                 LogLifecycleFailure(result, "RemoveTemporaryAllowAllRules failed.");
@@ -323,43 +349,20 @@ namespace MinimalFirewall
                 return false;
             }
 
-            string ruleName = $"{TemporaryAllowAllRulePrefix}{Guid.NewGuid():N}";
-            bool ruleCreated = false;
+            const string ruleName = TemporaryAllowAllRulePrefix + "Outbound";
             try
             {
-                RemoveTemporaryAllowAllRules();
-
-                BuildAndCreateRule(ruleName, "Temporarily allows all outbound traffic.", MFWConstants.MainRuleGroup,
-                    Directions.Outgoing, Actions.Allow, ProtocolTypes.Any.Value, "", "", RuleType.Program);
-                ruleCreated = true;
-                if (!_temporaryRuleManager.Add(ruleName, DateTime.UtcNow.Add(duration)))
+                GrantTemporaryRules(duration, [(ruleName, (actualName, marker) =>
                 {
-                    // Without a saved expiry a crash would leave the allow-all behind; undo it.
-                    throw new InvalidOperationException("The expiry of the temporary allow-all rule could not be saved.");
-                }
-
-                SetupRuleTimer(ruleName, duration);
+                    RemoveTemporaryAllowAllRules();
+                    BuildAndCreateRule(actualName, marker, MFWConstants.MainRuleGroup,
+                        Directions.Outgoing, Actions.Allow, ProtocolTypes.Any.Value, "", "", RuleType.Program);
+                })]);
                 activityLogger.LogChange("Temporary Rule Created", $"Allowed all outbound traffic for {duration.TotalMinutes:0.##} minutes.");
                 return true;
             }
-            catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException)
+            catch (Exception ex)
             {
-                _temporaryRuleManager.Remove(ruleName);
-                if (_temporaryRuleTimers.TryRemove(ruleName, out var timer))
-                {
-                    timer.Dispose();
-                }
-
-                if (ruleCreated)
-                {
-                    var rollback = _ruleLifecycleBackend.DeleteByName([ruleName]);
-                    if (!rollback.Succeeded)
-                    {
-                        LogLifecycleFailure(rollback, $"Rollback of temporary allow-all rule '{ruleName}' failed.");
-                        SetupRuleTimer(ruleName, TemporaryRuleRetryDelay);
-                    }
-                }
-
                 activityLogger.LogException("CreateTemporaryAllowAllOutbound", ex);
                 SafeShowMessageBox("Failed to allow all outbound traffic.\nCheck debug_log.txt for details.",
                     "Allow All Outbound", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -1561,10 +1564,10 @@ namespace MinimalFirewall
                 ? $"{TemporaryRulePrefix}svchost - {directionName} - {Guid.NewGuid()}"
                 : $"MFW - svchost.exe - {directionName} - {pending.RemoteAddress}:{port}";
 
-            CreateSingleAdvancedRule(new AdvancedRuleViewModel
+            void Write(string actualName, string description) => CreateSingleAdvancedRule(new AdvancedRuleViewModel
             {
-                Name = name,
-                Description = "Limited to one remote address because the Windows service was unknown.",
+                Name = actualName,
+                Description = description,
                 IsEnabled = true,
                 Grouping = MFWConstants.MainRuleGroup,
                 Status = block ? "Block" : "Allow",
@@ -1584,7 +1587,11 @@ namespace MinimalFirewall
 
             if (temporary)
             {
-                TrackTemporaryRuleOrRollBack(name, DateTime.UtcNow.Add(duration), duration);
+                GrantTemporaryRules(duration, [(name, Write)]);
+            }
+            else
+            {
+                Write(name, "Limited to one remote address because the Windows service was unknown.");
             }
 
             activityLogger.LogChange("Service Host Rule Created", $"{decision} for svchost.exe, {pending.RemoteAddress}:{port} only.");
@@ -1627,7 +1634,7 @@ namespace MinimalFirewall
         {
             try
             {
-                var result = _ruleLifecycleBackend.DeleteByName([ruleName]);
+                var result = DeleteOwnedTemporaryRules([ruleName]);
                 if (result.Succeeded)
                 {
                     _temporaryRuleManager.Remove(ruleName);
@@ -1650,32 +1657,6 @@ namespace MinimalFirewall
             SetupRuleTimer(ruleName, TemporaryRuleRetryDelay);
         }
 
-        /// <summary>
-        /// Saves the rule's expiry and arms its timer. If the expiry cannot be saved the rule is
-        /// deleted again: after a crash or restart nothing would know when it should end.
-        /// </summary>
-        internal bool TrackTemporaryRuleOrRollBack(string ruleName, DateTime expiryUtc, TimeSpan duration)
-        {
-            if (_temporaryRuleManager.Add(ruleName, expiryUtc))
-            {
-                SetupRuleTimer(ruleName, duration);
-                return true;
-            }
-
-            var rollback = _ruleLifecycleBackend.DeleteByName([ruleName]);
-            if (!rollback.Succeeded)
-            {
-                // If the app closes first, startup removes it: it has the temporary prefix but no record.
-                LogLifecycleFailure(rollback, $"Rolling back temporary rule '{ruleName}' after its expiry could not be saved failed.");
-                SetupRuleTimer(ruleName, TemporaryRuleRetryDelay);
-            }
-
-            activityLogger.LogException(
-                "Temporary rule",
-                new InvalidOperationException($"The expiry of '{ruleName}' could not be saved, so the rule was removed."));
-            return false;
-        }
-
         private void CreateTemporaryAllowRule(string appPath, string serviceName, string direction, TimeSpan duration)
         {
             if (!ParseActionString($"Allow ({direction})", out Actions parsedAction, out Directions parsedDirection))
@@ -1683,35 +1664,87 @@ namespace MinimalFirewall
                 return;
             }
 
-            string baseName = !string.IsNullOrEmpty(serviceName) ? serviceName.Split(',')[0].Trim() : Path.GetFileNameWithoutExtension(appPath);
-            string description = "Temporarily allowed by Minimal Firewall.";
-            DateTime expiry = DateTime.UtcNow.Add(duration);
+            if (string.IsNullOrWhiteSpace(appPath) && string.IsNullOrWhiteSpace(serviceName))
+                throw new InvalidOperationException("Temporary application rules need an application or a service.");
 
+            string baseName = !string.IsNullOrEmpty(serviceName) ? serviceName.Split(',')[0].Trim() : Path.GetFileNameWithoutExtension(appPath);
+            var writes = new List<(string Name, Action<string, string> Write)>();
             if (!string.IsNullOrEmpty(serviceName))
             {
-                // One rule set per service: a firewall rule names a single service.
                 foreach (string service in SharedServiceHost.SplitServices(serviceName))
                 {
-                    string guid = Guid.NewGuid().ToString();
                     ProcessTcpAndUdpRules(parsedDirection, (dir, proto, suffix) =>
                     {
                         string dirStr = dir == Directions.Incoming ? "In" : "Out";
-                        // Added "MFW - " prefix so the timer and rule manager track the exact firewall rule name
-                        string ruleName = $"MFW - Temp Allow - {service} - {dirStr} - {guid}{suffix}";
-                        CreateServiceRule(ruleName, service, dir, parsedAction, proto, appPath);
-                        TrackTemporaryRuleOrRollBack(ruleName, expiry, duration);
+                        string name = $"{TemporaryRulePrefix}{service} - {dirStr}{suffix}";
+                        writes.Add((name, (actualName, marker) => BuildAndCreateRule(actualName, marker, MFWConstants.MainRuleGroup,
+                            dir, parsedAction, proto, appPath, service, RuleType.Service)));
                     });
-                    activityLogger.LogChange("Temporary Rule Created", $"Allowed {service} (service) for {duration.TotalMinutes} minutes.");
                 }
             }
             else
             {
-                // Added "MFW - " prefix 
-                string ruleName = $"MFW - Temp Allow - {baseName} - {direction} - {Guid.NewGuid()}";
-                CreateApplicationRule(ruleName, appPath, parsedDirection, parsedAction, ProtocolTypes.Any.Value, description);
+                string name = $"{TemporaryRulePrefix}{baseName} - {direction}";
+                writes.Add((name, (actualName, marker) => CreateApplicationRule(actualName, appPath, parsedDirection, parsedAction, ProtocolTypes.Any.Value, marker)));
+            }
 
-                TrackTemporaryRuleOrRollBack(ruleName, expiry, duration);
-                activityLogger.LogChange("Temporary Rule Created", $"Allowed {baseName} ({appPath}) for {duration.TotalMinutes} minutes.");
+            GrantTemporaryRules(duration, writes);
+            activityLogger.LogChange("Temporary Rule Created", $"Allowed {baseName} for {duration.TotalMinutes} minutes.");
+        }
+
+        // A single, independently expiring grant owns all of its protocol/direction rules.
+        // Register before the first native write; no app path, service or display name becomes task input.
+        internal void GrantTemporaryRules(TimeSpan duration, IReadOnlyList<(string Name, Action<string, string> Write)> rules)
+        {
+            if (rules.Count == 0 || duration <= TimeSpan.Zero || duration.TotalMilliseconds >= uint.MaxValue)
+                throw new InvalidOperationException("A temporary allowance needs rules and a valid positive duration.");
+
+            Guid grant = Guid.NewGuid();
+            DateTime deadline = DateTime.UtcNow.Add(duration);
+            string marker = TemporaryGrantExpiryDefinition.Marker(grant);
+            var attempted = new List<string>();
+            try
+            {
+                ArmTemporaryExpiry(grant, deadline, () =>
+                {
+                    foreach (var (stem, write) in rules)
+                    {
+                        if (DateTime.UtcNow >= deadline)
+                            throw new InvalidOperationException("Temporary allowance expired before setup completed.");
+
+                        string name = stem + TemporaryGrantExpiryDefinition.NameSuffix(grant);
+                        attempted.Add(name); // Include a native write that changed state and then failed.
+                        write(name, marker);
+                        if (!_temporaryRuleManager.Add(name, deadline))
+                            throw new InvalidOperationException("The temporary rule expiry could not be saved.");
+                    }
+                    if (DateTime.UtcNow >= deadline)
+                        throw new InvalidOperationException("Temporary allowance expired during setup.");
+
+                    foreach (string name in attempted)
+                        SetupRuleTimer(name, deadline - DateTime.UtcNow);
+                });
+            }
+            catch
+            {
+                if (attempted.Count != 0)
+                {
+                    var rollback = DeleteOwnedTemporaryRules(attempted, marker);
+                    if (rollback.Succeeded)
+                    {
+                        foreach (string name in attempted)
+                        {
+                            _temporaryRuleManager.Remove(name);
+                            if (_temporaryRuleTimers.TryRemove(name, out var timer)) timer.Dispose();
+                        }
+                    }
+                    else
+                    {
+                        LogLifecycleFailure(rollback, "Could not roll back the temporary allowance; cleanup remains armed.");
+                        foreach (string name in attempted) SetupRuleTimer(name, TemporaryRuleRetryDelay);
+                    }
+                }
+                throw;
             }
         }
 

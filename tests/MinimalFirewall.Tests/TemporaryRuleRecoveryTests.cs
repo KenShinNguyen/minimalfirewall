@@ -74,11 +74,11 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
     {
         const string name = "MFW - Temp Allow - app - Outbound - 3333";
         var backend = new InMemoryFirewallBackend();
-        backend.Seed(Rule(name));
         using var service = CreateService(backend);
         service.TemporaryRuleStore = UnwritableStore();
 
-        Assert.False(service.TrackTemporaryRuleOrRollBack(name, DateTime.UtcNow.AddMinutes(5), TimeSpan.FromMinutes(5)));
+        Assert.Throws<InvalidOperationException>(() => service.GrantTemporaryRules(TimeSpan.FromMinutes(5),
+            [(name, (actual, marker) => backend.Seed(Rule(actual) with { Description = marker }))]));
 
         Assert.Empty(backend.Rules);
     }
@@ -88,33 +88,31 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
     {
         const string name = "MFW - Temp Allow - app - Outbound - 4444";
         var backend = new InMemoryFirewallBackend();
-        backend.Seed(Rule(name));
         using var service = CreateService(backend);
         service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "temporary_rules.json"));
 
-        Assert.True(service.TrackTemporaryRuleOrRollBack(name, DateTime.UtcNow.AddHours(1), TimeSpan.FromHours(1)));
+        service.GrantTemporaryRules(TimeSpan.FromHours(1), [(name, (actual, marker) => backend.Seed(Rule(actual) with { Description = marker }))]);
 
-        Assert.Single(backend.Rules);
-        Assert.True(service.TemporaryRuleStore.IsTracked(name));
+        string actualName = Assert.Single(backend.Rules).Name;
+        Assert.True(service.TemporaryRuleStore.IsTracked(actualName));
     }
 
     [Fact]
     public async Task Expiry_WhenWindowsRefusesTheDeletion_TriesAgain()
     {
         const string name = "MFW - Temp Allow - app - Outbound - 5555";
-        var backend = new InMemoryFirewallBackend { FailMutations = true };
-        backend.Seed(Rule(name));
+        var backend = new InMemoryFirewallBackend { FailExactDeletion = true };
         using var service = CreateService(backend);
         service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "temporary_rules.json"));
         service.TemporaryRuleRetryDelay = TimeSpan.FromMilliseconds(200);
 
-        Assert.True(service.TrackTemporaryRuleOrRollBack(name, DateTime.UtcNow, TimeSpan.Zero));
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        Assert.Single(backend.Rules);
-        Assert.True(service.TemporaryRuleStore.IsTracked(name));
+        service.GrantTemporaryRules(TimeSpan.FromMilliseconds(150), [(name, (actual, marker) => backend.Seed(Rule(actual) with { Description = marker }))]);
+        await WaitUntilAsync(() => backend.Operations.Contains("DeleteExact"));
+        string actualName = Assert.Single(backend.Rules).Name;
+        Assert.True(service.TemporaryRuleStore.IsTracked(actualName));
 
-        backend.FailMutations = false;
-        await WaitUntilAsync(() => !service.TemporaryRuleStore.IsTracked(name));
+        backend.FailExactDeletion = false;
+        await WaitUntilAsync(() => !service.TemporaryRuleStore.IsTracked(actualName));
 
         Assert.Empty(backend.Rules);
     }
@@ -123,7 +121,7 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
     public async Task Startup_WhenAnExpiredRuleCannotBeDeleted_TriesAgain()
     {
         const string name = "MFW - Temp Allow - app - Outbound - 6666";
-        var backend = new InMemoryFirewallBackend { FailMutations = true };
+        var backend = new InMemoryFirewallBackend { FailExactDeletion = true };
         backend.Seed(Rule(name));
         using var service = CreateService(backend);
         service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "temporary_rules.json"));
@@ -132,10 +130,28 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
 
         service.CleanupTemporaryRulesOnStartup();
         Assert.Single(backend.Rules);
-        backend.FailMutations = false;
+        backend.FailExactDeletion = false;
         await WaitUntilAsync(() => !service.TemporaryRuleStore.IsTracked(name));
 
         Assert.Empty(backend.Rules);
+    }
+
+    [Fact]
+    public void Startup_DoesNotDeleteUnrelatedRulesWithTheSameDisplayNameOrFromAStaleRecord()
+    {
+        const string shared = "MFW - Temp Allow - app - Outbound - 5555";
+        var backend = new InMemoryFirewallBackend();
+        var blocked = Rule(shared) with { IsAllow = false };
+        var foreign = Rule(shared) with { Grouping = "Unrelated application" };
+        var normal = Rule("Corporate policy");
+        backend.Seed(Rule(shared), blocked, foreign, normal);
+        using var service = CreateService(backend);
+        service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "store.json"));
+        service.TemporaryRuleStore.Add(normal.Name, DateTime.UtcNow.AddHours(-1));
+
+        service.CleanupTemporaryRulesOnStartup();
+
+        Assert.Equal(new[] { blocked, foreign, normal }, backend.Rules);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
@@ -176,5 +192,5 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
             backend,
             backend,
             backend,
-            backend);
+            backend) { ArmTemporaryExpiry = (_, _, write) => write() };
 }

@@ -53,6 +53,63 @@ public sealed class ServiceHostDecisionTests
     }
 
     [Fact]
+    public void TemporaryGrant_SchedulerRefusalDoesNotTouchRules()
+    {
+        using var scope = new Scope();
+        scope.Actions.ArmTemporaryExpiry = (_, _, _) => throw new InvalidOperationException("Scheduling refused.");
+
+        Assert.Throws<InvalidOperationException>(() => scope.Actions.ProcessPendingConnection(
+            Pending("Unknown Service"), "TemporaryAllow", TimeSpan.FromHours(1)));
+
+        Assert.Empty(scope.Backend.Rules);
+        Assert.Empty(scope.Actions.TemporaryRuleStore.GetActiveRules());
+    }
+
+    [Fact]
+    public void TemporaryGrant_MarksAllSelectedServiceProtocolsAfterOneArm()
+    {
+        using var scope = new Scope();
+        var grants = new List<Guid>();
+        scope.Actions.ArmTemporaryExpiry = (grantId, deadline, write) =>
+        {
+            Assert.Equal(DateTimeKind.Utc, deadline.Kind);
+            Assert.Empty(scope.Backend.Rules);
+            grants.Add(grantId);
+            write();
+        };
+
+        scope.Actions.ProcessPendingConnection(Pending("Dnscache"), "TemporaryAllow", TimeSpan.FromMinutes(5));
+
+        var expected = TemporaryGrantExpiryDefinition.Marker(Assert.Single(grants));
+        Assert.Equal(2, scope.Backend.Rules.Count);
+        Assert.All(scope.Backend.Rules, rule =>
+        {
+            Assert.Equal(expected, rule.Description);
+            Assert.Equal("Dnscache", rule.ServiceName);
+            Assert.True(scope.Actions.TemporaryRuleStore.IsTracked(rule.Name));
+        });
+    }
+
+    [Fact]
+    public void TemporaryGrant_PartialSetupRollsBackOnlyThisGrant()
+    {
+        using var scope = new Scope();
+        scope.Actions.ProcessPendingConnection(Pending("Dnscache"), "TemporaryAllow", TimeSpan.FromHours(1));
+        var before = scope.Backend.Rules.ToArray();
+        scope.Actions.ArmTemporaryExpiry = (_, _, write) =>
+        {
+            write();
+            throw new InvalidOperationException("Setup failed after write.");
+        };
+
+        Assert.Throws<InvalidOperationException>(() => scope.Actions.ProcessPendingConnection(
+            Pending("Dnscache"), "TemporaryAllow", TimeSpan.FromHours(1)));
+
+        Assert.Equal(before, scope.Backend.Rules);
+        Assert.Equal(before.Length, scope.Actions.TemporaryRuleStore.GetActiveRules().Count);
+    }
+
+    [Fact]
     public void UnknownService_WithoutARemoteAddress_CreatesNothing()
     {
         using var scope = new Scope();
@@ -121,6 +178,7 @@ public sealed class ServiceHostDecisionTests
                 new UserActivityLogger(), _listener, null!, null!, _wildcards, _data,
                 Backend, Backend, Backend, Backend, Backend)
             {
+                ArmTemporaryExpiry = (_, _, write) => write(),
                 TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "temporary_rules.json"))
             };
             Tasks = new BackgroundFirewallTaskService(Actions, new UserActivityLogger(), _wildcards, _data);
