@@ -115,6 +115,20 @@ public sealed class FirewallRuleCreationBoundaryTests
     }
 
     [Fact]
+    public void CreateAdvancedRule_RejectsPackageBeforeNormalizingOrMutating()
+    {
+        var backend = new RecordingCreationBackend();
+        var service = CreateService(backend);
+        var vm = new AdvancedRuleViewModel {
+            Name = "Original", Status = "Allow", Type = RuleType.Advanced,
+            ApplicationName = "System", LocalAppPackageId = "S-1-15-2-123",
+            Direction = Directions.Incoming | Directions.Outgoing, Protocol = 256 };
+        Assert.Throws<NotSupportedException>(() => service.CreateAdvancedRule(vm, "All", ""));
+        Assert.Equal("Original", vm.Name);
+        Assert.Empty(backend.Definitions);
+    }
+
+    [Fact]
     public void CreateAdvancedRule_UsesCreationBackend()
     {
         var backend = new RecordingCreationBackend();

@@ -1794,6 +1794,9 @@ namespace MinimalFirewall
                 return;
             }
 
+            if (FirewallRuleCreationMapper.HasPackageScope(vm))
+                throw new NotSupportedException(FirewallRuleCreationMapper.PackageScopeUnavailable);
+
             // MFW prefix to protect custom rules
             if (!string.IsNullOrWhiteSpace(vm.Name) && !vm.Name.StartsWith("MFW - ", StringComparison.OrdinalIgnoreCase))
             {
@@ -1854,6 +1857,7 @@ namespace MinimalFirewall
                         RemoteAddresses = vm.RemoteAddresses,
                         Profiles = vm.Profiles,
                         Type = vm.Type,
+                        LocalAppPackageId = vm.LocalAppPackageId,
                         Direction = direction,
                         Protocol = protocol,
                         InterfaceTypes = vm.InterfaceTypes,
