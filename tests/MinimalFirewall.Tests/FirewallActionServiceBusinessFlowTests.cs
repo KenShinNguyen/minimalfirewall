@@ -158,6 +158,83 @@ public sealed class FirewallActionServiceBusinessFlowTests
         Assert.Equal(6, rule.Protocol);
     }
 
+    private static FirewallRuleSnapshot EditableRule() =>
+        new("MFW - ordinary", "ordinary", true, (int)Directions.Outgoing, false, 256,
+            "", "", "*", "*", "*", "*", int.MaxValue, MFWConstants.MainRuleGroup, "All", "");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AdvancedEditRefusesSharedNameWithProtectedRuleBeforeMutation(bool temporary)
+    {
+        var backend = new InMemoryFirewallBackend();
+        var original = EditableRule();
+        var protectedRule = temporary
+            ? original with { Description = "Minimal Firewall temporary allowance: test" }
+            : original with { LocalAppPackageId = "S-1-15-2-123" };
+        backend.Seed(original, protectedRule);
+        using var service = CreateService(backend);
+        var previous = FirewallDataService.CreateAdvancedRuleViewModel(original);
+        var updated = FirewallDataService.CreateAdvancedRuleViewModel(original);
+        updated.Description = "edited";
+
+        Assert.Throws<InvalidOperationException>(() => service.ReplaceAdvancedRules([previous], updated));
+        Assert.Equal(new[] { original, protectedRule }, backend.Rules);
+        Assert.Empty(backend.Operations);
+    }
+
+    [Fact]
+    public void AdvancedEditRefusesIncompleteInventoryBeforeMutation()
+    {
+        var backend = new InMemoryFirewallBackend
+        {
+            SnapshotFailures = [new FirewallRuleOperationFailure("unreadable rule", new InvalidOperationException())]
+        };
+        var original = EditableRule();
+        backend.Seed(original);
+        using var service = CreateService(backend);
+        var previous = FirewallDataService.CreateAdvancedRuleViewModel(original);
+        var updated = FirewallDataService.CreateAdvancedRuleViewModel(original);
+        updated.Description = "edited";
+
+        Assert.Throws<InvalidOperationException>(() => service.ReplaceAdvancedRules([previous], updated));
+        Assert.Equal(original, Assert.Single(backend.Rules));
+        Assert.Empty(backend.Operations);
+    }
+
+    [Fact]
+    public void AdvancedEditRefusesUnsupportedReplacementBeforeMutation()
+    {
+        var backend = new InMemoryFirewallBackend();
+        var original = EditableRule();
+        backend.Seed(original);
+        using var service = CreateService(backend);
+        var previous = FirewallDataService.CreateAdvancedRuleViewModel(original);
+        var updated = FirewallDataService.CreateAdvancedRuleViewModel(original);
+        updated.LocalAppPackageId = "S-1-15-2-123";
+
+        Assert.Throws<NotSupportedException>(() => service.ReplaceAdvancedRules([previous], updated));
+        Assert.Equal(original, Assert.Single(backend.Rules));
+        Assert.Empty(backend.Operations);
+    }
+
+    [Fact]
+    public void AdvancedEditOrdinaryUniqueRuleUsesExactDeletion()
+    {
+        var backend = new InMemoryFirewallBackend();
+        var original = EditableRule();
+        backend.Seed(original);
+        using var service = CreateService(backend);
+        var previous = FirewallDataService.CreateAdvancedRuleViewModel(original);
+        var updated = FirewallDataService.CreateAdvancedRuleViewModel(original);
+        updated.Description = "edited";
+
+        service.ReplaceAdvancedRules([previous], updated);
+        Assert.Equal("edited", Assert.Single(backend.Rules).Description);
+        Assert.Contains("DeleteExact", backend.Operations);
+        Assert.DoesNotContain("DeleteByName", backend.Operations);
+    }
+
     private static FirewallActionsService CreateService(InMemoryFirewallBackend backend)
         => new(
             new UserActivityLogger(),

@@ -394,6 +394,8 @@ namespace MinimalFirewall
                 p => _actionsService.ApplyUwpRuleChange(p.UwpApps, p.Action), TaskResult.CacheOnly),
                 [FirewallTaskType.CreateAdvancedRule] = new ActionHandler<CreateAdvancedRulePayload>(
                 p => _actionsService.CreateAdvancedRule(p.ViewModel, p.InterfaceTypes, p.IcmpTypesAndCodes), TaskResult.CacheOnly),
+                [FirewallTaskType.ReplaceAdvancedRules] = new ActionHandler<ReplaceAdvancedRulesPayload>(
+                p => _actionsService.ReplaceAdvancedRules(p.Previous, p.Updated), TaskResult.CacheOnly),
                 [FirewallTaskType.DeleteApplicationRules] = new ActionHandler<DeleteRulesPayload>(
                 p => _actionsService.DeleteApplicationRules(p.RuleIdentifiers), TaskResult.CacheOnly),
                 [FirewallTaskType.DeleteAllApplicationRules] = new ActionHandler<DeleteAllApplicationRulesPayload>(

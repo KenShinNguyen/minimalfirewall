@@ -303,7 +303,8 @@ public enum FirewallTaskType
     ReplaceApplicationRules,
     DeleteSelectedRule,
     ApplyWildcardMatch,
-    SaveAndApplyWildcardMatch
+    SaveAndApplyWildcardMatch,
+    ReplaceAdvancedRules
 }
 
 /// <summary>Upstream: wildcard matches are applied on the background queue, off the event listener thread.</summary>
@@ -355,6 +356,11 @@ public record DeleteWildcardRulePayload { public WildcardRule Wildcard { get; in
 public record ProcessPendingConnectionPayload { public PendingConnectionViewModel PendingConnection { get; init; } = new(); public string Decision { get; init; } = ""; public TimeSpan Duration { get; init; } = default; public bool TrustPublisher { get; init; } = false; }
 public record ForeignRuleChangePayload { public FirewallRuleChange Change { get; init; } = new(); public bool Acknowledge { get; init; } = true; }
 public record AllForeignRuleChangesPayload { public List<FirewallRuleChange> Changes { get; init; } = []; }
+internal sealed record ReplaceAdvancedRulesPayload
+{
+    public IReadOnlyList<AdvancedRuleViewModel> Previous { get; init; } = [];
+    public AdvancedRuleViewModel Updated { get; init; } = new();
+}
 public record CreateAdvancedRulePayload { public AdvancedRuleViewModel ViewModel { get; init; } = new(); public string InterfaceTypes { get; init; } = ""; public string IcmpTypesAndCodes { get; init; } = ""; }
 public record SetGroupEnabledStatePayload { public string GroupName { get; init; } = string.Empty; public bool IsEnabled { get; init; } }
 public record UpdateWildcardRulePayload { public WildcardRule OldRule { get; init; } = new(); public WildcardRule NewRule { get; init; } = new(); }

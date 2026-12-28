@@ -1856,7 +1856,84 @@ namespace MinimalFirewall
             }
         }
 
-        public void CreateAdvancedRule(AdvancedRuleViewModel vm, string interfaceTypes, string icmpTypesAndCodes)
+        // Validate while the old definitions still exist, and repeat on the serialized
+        // worker. A display name is not a native rule identifier.
+        internal IReadOnlyList<FirewallRuleSnapshot> ValidateAdvancedRuleEdit(
+            IReadOnlyList<AdvancedRuleViewModel> previous, AdvancedRuleViewModel updated)
+        {
+            if (previous.Count == 0 || previous.Any(r => string.IsNullOrWhiteSpace(r.Name)))
+                throw new InvalidOperationException("The original rule could not be identified. Refresh and try again.");
+            if (previous.Any(FirewallRuleCreationMapper.HasPackageScope) || FirewallRuleCreationMapper.HasPackageScope(updated))
+                throw new NotSupportedException(FirewallRuleCreationMapper.PackageScopeUnavailable);
+            if (previous.Any(TemporaryGrantGuard.IsReserved) || TemporaryGrantGuard.IsReserved(updated))
+                throw new InvalidOperationException(TemporaryGrantGuard.Message);
+
+            const Directions both = Directions.Incoming | Directions.Outgoing;
+            if (string.IsNullOrWhiteSpace(updated.Name) || updated.Direction == 0 ||
+                (updated.Direction & ~both) != 0 || updated.Status is not ("Allow" or "Block"))
+                throw new ArgumentException("Invalid rule name, action or direction.");
+            FirewallRuleCreationMapper.MapProtocol(updated.Protocol);
+            FirewallRuleCreationMapper.ParseProfiles(updated.Profiles);
+            string path = PathResolver.NormalizePath(updated.ApplicationName);
+            if (!string.IsNullOrEmpty(path) && !PathResolver.IsKernelProgram(path) &&
+                !File.Exists(path) && !path.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase) &&
+                !path.Contains("SystemApps", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The replacement program is no longer available. Existing rules are unchanged.");
+
+            var snapshot = _ruleQueryBackend.GetAllRuleSnapshots();
+            if (!snapshot.Succeeded || snapshot.Value is null || snapshot.RuleFailures.Count != 0)
+                throw new InvalidOperationException("Could not read a complete firewall inventory. Existing rules are unchanged.");
+
+            static bool Reserved(FirewallRuleSnapshot rule) =>
+                FirewallPackageScope.HasScope(rule) || TemporaryGrantGuard.IsReserved(rule.Name, rule.Description);
+            var names = previous.Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var originals = snapshot.Value.Where(r => names.Contains(r.Name)).ToList();
+            if (originals.Count != names.Count || names.Count != previous.Count ||
+                originals.GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() != 1) ||
+                originals.Any(Reserved))
+                throw new InvalidOperationException("The selected names are ambiguous, missing or protected. Refresh and try again. Existing rules are unchanged.");
+            foreach (var oldRule in previous)
+            {
+                var current = originals.Single(r => string.Equals(r.Name, oldRule.Name, StringComparison.OrdinalIgnoreCase));
+                if (!oldRule.HasSameSettings(FirewallDataService.CreateAdvancedRuleViewModel(current)))
+                    throw new InvalidOperationException("A selected rule changed since it was loaded. Refresh and try again.");
+            }
+
+            string newName = updated.Name.StartsWith("MFW - ", StringComparison.OrdinalIgnoreCase) ? updated.Name : "MFW - " + updated.Name;
+            foreach (var direction in new[] { Directions.Incoming, Directions.Outgoing })
+            {
+                if (!updated.Direction.HasFlag(direction)) continue;
+                string suffix = updated.Direction == both ? $" - {direction}" : "";
+                string name = newName.EndsWith(suffix) ? newName : newName + suffix;
+                if (TemporaryGrantGuard.IsReserved(name, updated.Description) ||
+                    snapshot.Value.Any(r => Reserved(r) && string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("The replacement name matches a protected rule. Existing rules are unchanged.");
+            }
+
+            // An Allow edit also removes general block rules for the target executable.
+            // Refuse before deleting the selected rules if that could touch a protected rule.
+            if (updated.Status == "Allow" && !string.IsNullOrWhiteSpace(path))
+            {
+                var matchingNames = snapshot.Value.Where(r => string.Equals(PathResolver.NormalizePath(r.ApplicationName),
+                        path, StringComparison.OrdinalIgnoreCase)).Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (snapshot.Value.Any(r => matchingNames.Contains(r.Name) && Reserved(r)))
+                    throw new InvalidOperationException("The replacement target matches a protected package or temporary allowance. Existing rules are unchanged.");
+            }
+
+            return originals;
+        }
+
+        internal void ReplaceAdvancedRules(IReadOnlyList<AdvancedRuleViewModel> previous, AdvancedRuleViewModel updated)
+        {
+            var originals = ValidateAdvancedRuleEdit(previous, updated);
+            var deletion = _ruleLifecycleBackend.DeleteExactRules(originals);
+            if (!deletion.Succeeded)
+                throw new InvalidOperationException(deletion.Error ?? "The selected rules changed or could not be removed.", deletion.Exception);
+
+            CreateAdvancedRule(updated, updated.InterfaceTypes, updated.IcmpTypesAndCodes, throwOnFailure: true);
+        }
+
+        public void CreateAdvancedRule(AdvancedRuleViewModel vm, string interfaceTypes, string icmpTypesAndCodes, bool throwOnFailure = false)
         {
             if (vm == null)
             {
@@ -1881,6 +1958,7 @@ namespace MinimalFirewall
                     !File.Exists(vm.ApplicationName) && !vm.ApplicationName.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase) && !vm.ApplicationName.Contains("SystemApps", StringComparison.OrdinalIgnoreCase))
                 {
                     activityLogger.LogDebug($"[Validation] Aborted creating advanced rule due to non-existent path: {vm.ApplicationName}");
+                    if (throwOnFailure) throw new InvalidOperationException("The replacement program is no longer available.");
                     return;
                 }
             }
@@ -1889,7 +1967,10 @@ namespace MinimalFirewall
             {
                 if (!VerifyUnscopedMutationTargets(r => string.Equals(PathResolver.NormalizePath(r.ApplicationName),
                         vm.ApplicationName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (throwOnFailure) throw new InvalidOperationException("Could not verify the complete replacement target.");
                     return;
+                }
                 FindAndQueueDeleteForGeneralBlockRule(vm.ApplicationName);
             }
 
@@ -1974,6 +2055,7 @@ namespace MinimalFirewall
                     msg += $"\n...and {errors.Count - 5} more.";
                 }
 
+                if (throwOnFailure) throw new InvalidOperationException(msg);
                 ShowBatchCreationErrors(msg);
             }
         }
