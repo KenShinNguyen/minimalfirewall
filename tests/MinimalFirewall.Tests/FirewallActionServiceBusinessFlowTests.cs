@@ -72,7 +72,7 @@ public sealed class FirewallActionServiceBusinessFlowTests
     public void ApplyApplicationRuleChange_RefusesNativePackageRuleBeforeMutation(string action)
     {
         var backend = new InMemoryFirewallBackend();
-        const string path = @"C:\Program Files\WindowsApps\Contoso.Apppp.exe";
+        const string path = @"C:\Program Files\WindowsApps\Contoso.App\app.exe";
         var old = new FirewallRuleSnapshot("Scoped", "", false, (int)Directions.Outgoing, false, 256,
             path, "", "*", "*", "*", "*", int.MaxValue, MFWConstants.MainRuleGroup, "All", "", "S-1-15-2-1");
         backend.Seed(old);
@@ -87,7 +87,7 @@ public sealed class FirewallActionServiceBusinessFlowTests
     public void CreateAdvancedRule_RefusesOrdinaryAllowThatWouldDeletePackageRule()
     {
         var backend = new InMemoryFirewallBackend();
-        const string path = @"C:\Program Files\WindowsApps\Contoso.Apppp.exe";
+        const string path = @"C:\Program Files\WindowsApps\Contoso.App\app.exe";
         var old = new FirewallRuleSnapshot("Scoped", "", false, (int)Directions.Outgoing, false, 256,
             path, "", "*", "*", "*", "*", int.MaxValue, MFWConstants.MainRuleGroup, "All", "", "S-1-15-2-1");
         backend.Seed(old);
