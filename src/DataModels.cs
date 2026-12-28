@@ -365,3 +365,14 @@ public record ImportRulesPayload
     internal bool Completed { get; set; }
     internal string? Failure { get; set; }
 }
+
+/// <summary>Reserved ownership metadata must never be copied into a permanent rule.</summary>
+internal static class TemporaryGrantGuard
+{
+    internal const string Message = "Temporary allowances cannot be edited, copied or imported as permanent rules. Delete the grant or let it expire.";
+    internal static bool IsReserved(string? name, string? description) =>
+        name?.StartsWith(TemporaryGrantExpiryDefinition.RulePrefix, StringComparison.OrdinalIgnoreCase) == true ||
+        name?.StartsWith("Temp Allow - ", StringComparison.OrdinalIgnoreCase) == true ||
+        description?.StartsWith("Minimal Firewall temporary allowance:", StringComparison.OrdinalIgnoreCase) == true;
+    internal static bool IsReserved(AdvancedRuleViewModel rule) => IsReserved(rule.Name, rule.Description);
+}

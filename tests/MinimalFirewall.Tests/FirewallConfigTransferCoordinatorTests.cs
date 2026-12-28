@@ -83,6 +83,21 @@ public sealed class FirewallConfigTransferCoordinatorTests : IDisposable
     }
 
     [Theory]
+    [InlineData("MFW - Temp Allow - Test", "")]
+    [InlineData("Temp Allow - Test", "")]
+    [InlineData("renamed", "Minimal Firewall temporary allowance: 123")]
+    public void ImportRefusesReservedTemporaryGrantMetadata(string name, string description)
+    {
+        var vm = new AdvancedRuleViewModel { Name = name, Description = description,
+            Status = "Allow", Direction = Directions.Outgoing, Protocol = 256 };
+        var json = JsonSerializer.Serialize(new ExportContainer { AdvancedRules = [vm] },
+            ExportContainerJsonContext.Default.ExportContainer);
+        Assert.False(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(json, out var container, out var reason));
+        Assert.Null(container);
+        Assert.Contains("Temporary allowances", reason);
+    }
+
+    [Theory]
     [InlineData(RuleType.UWP, "", "")]
     [InlineData(RuleType.Advanced, "S-1-15-2-123", "")]
     [InlineData(RuleType.Program, "", "UWP App; PFN=Example")]

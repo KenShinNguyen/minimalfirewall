@@ -342,6 +342,12 @@ internal sealed class FirewallConfigTransferCoordinator
                 return false;
             }
 
+            if (TemporaryGrantGuard.IsReserved(rule))
+            {
+                failureReason = $"Advanced rule #{index + 1}: {TemporaryGrantGuard.Message}";
+                container = null;
+                return false;
+            }
             if (FirewallRuleCreationMapper.HasPackageScope(rule))
             {
                 failureReason = $"Advanced rule #{index + 1}: {FirewallRuleCreationMapper.PackageScopeUnavailable}";

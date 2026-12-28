@@ -807,6 +807,7 @@ namespace MinimalFirewall
 
         public void ApplyRuleChange(AggregatedRuleViewModel item, string action)
         {
+            if (item.UnderlyingRules.Any(TemporaryGrantGuard.IsReserved)) return;
             var firstRule = item.UnderlyingRules.FirstOrDefault();
             if (firstRule == null)
             {

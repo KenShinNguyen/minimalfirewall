@@ -1861,6 +1861,7 @@ namespace MinimalFirewall
                 return;
             }
 
+            if (TemporaryGrantGuard.IsReserved(vm)) throw new InvalidOperationException(TemporaryGrantGuard.Message);
             if (FirewallRuleCreationMapper.HasPackageScope(vm))
                 throw new NotSupportedException(FirewallRuleCreationMapper.PackageScopeUnavailable);
 

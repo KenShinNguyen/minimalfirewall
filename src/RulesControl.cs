@@ -244,6 +244,7 @@ namespace MinimalFirewall
                         return;
                     }
 
+                    if (RefuseTemporaryEdit(aggRule.UnderlyingRules!)) return;
                     if (aggRule.UnderlyingRules!.Any(FirewallRuleCreationMapper.HasPackageScope))
                     {
                         ShowPackageScopeUnavailable();
@@ -296,6 +297,7 @@ namespace MinimalFirewall
             if (sender is not ToolStripMenuItem menuItem || menuItem.Tag?.ToString() is not string action) return;
 
             var selected = GetSelectedRules();
+            if (RefuseTemporaryEdit(selected.SelectMany(item => item.UnderlyingRules))) return;
             if (selected.Any(item => item.UnderlyingRules.Any(FirewallRuleCreationMapper.HasPackageScope)))
             {
                 ShowPackageScopeUnavailable();
@@ -305,6 +307,13 @@ namespace MinimalFirewall
             {
                 _mainViewModel.ApplyRuleChange(item, action);
             }
+        }
+
+        private static bool RefuseTemporaryEdit(IEnumerable<AdvancedRuleViewModel> rules)
+        {
+            if (!rules.Any(TemporaryGrantGuard.IsReserved)) return false;
+            Messenger.MessageBox(TemporaryGrantGuard.Message, "Temporary allowance", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return true;
         }
 
         private static void ShowPackageScopeUnavailable() =>
@@ -340,6 +349,7 @@ namespace MinimalFirewall
             var originalRule = aggRule.UnderlyingRules?.FirstOrDefault();
             if (originalRule == null) return;
 
+            if (RefuseTemporaryEdit(aggRule.UnderlyingRules!)) return;
             if (aggRule.UnderlyingRules!.Any(FirewallRuleCreationMapper.HasPackageScope))
             {
                 ShowPackageScopeUnavailable();

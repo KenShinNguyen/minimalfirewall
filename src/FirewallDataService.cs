@@ -235,7 +235,8 @@ namespace MinimalFirewall
                     .Where(r => r.IsEnabled)
                     .GroupBy(r => (r.Grouping, r.ApplicationName, r.ServiceName, r.Protocol,
                         PackageId: r.LocalAppPackageId?.ToUpperInvariant() ?? string.Empty,
-                        LegacyPackage: FirewallPackageScope.LegacyIdentity(r.Description)))
+                        LegacyPackage: FirewallPackageScope.LegacyIdentity(r.Description),
+                        Temporary: TemporaryGrantGuard.IsReserved(r) ? r.Name : string.Empty))
                     .ToList();
 
                 var aggRules = new List<AggregatedRuleViewModel>();
