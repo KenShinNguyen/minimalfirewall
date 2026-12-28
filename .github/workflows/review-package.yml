@@ -1,0 +1,96 @@
+name: Review package
+
+# On review branches, verify the same commit before a PR exists. PRs that change
+# packaging inputs also get a fresh artifact. Never run the application itself.
+on:
+  push:
+    branches: ['upgrade/dots-review*']
+  pull_request:
+    paths:
+      - '.github/workflows/review-package.yml'
+      - 'global.json'
+      - 'src/**'
+      - 'tests/**'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Verify win-x64 review package
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PUBLISH_DIR: ${{ github.workspace }}\review-publish
+      ASSET_NAME: Minimal.Firewall.exe
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 10.0.x
+
+      # NetFwTypeLib COM reference requires .NET Framework MSBuild.
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
+
+      - name: Restore
+        run: msbuild src/MinimalFirewall.sln /t:Restore /p:Configuration=Release /p:Platform=x64
+
+      - name: Build
+        run: msbuild src/MinimalFirewall.sln /t:Build /p:Configuration=Release /p:Platform=x64
+
+      - name: Unit tests
+        run: dotnet test tests/MinimalFirewall.Tests/MinimalFirewall.Tests.csproj --no-build --no-restore --configuration Release --property:Platform=x64 --logger "console;verbosity=normal" --blame-hang-timeout 10m
+
+      - name: Publish single-file review exe
+        run: msbuild src/MinimalFirewall.csproj /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=false /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true "/p:PublishDir=$env:PUBLISH_DIR/"
+
+      - name: Verify executable architecture, version and checksum
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem -LiteralPath $env:PUBLISH_DIR -Filter '*.exe' -File)
+          if ($exe.Count -ne 1 -or $exe[0].Length -eq 0) {
+            throw "Expected exactly one nonempty executable; found $($exe.Count)."
+          }
+          $stream = [System.IO.File]::OpenRead($exe[0].FullName)
+          try {
+            $reader = [System.Reflection.PortableExecutable.PEReader]::new($stream)
+            try {
+              if ($null -eq $reader.PEHeaders.PEHeader -or $reader.PEHeaders.CoffHeader.Machine -ne [System.Reflection.PortableExecutable.Machine]::Amd64) {
+                throw 'Expected an x64 Windows executable.'
+              }
+            } finally { $reader.Dispose() }
+          } finally { $stream.Dispose() }
+          [xml]$project = Get-Content -LiteralPath src/MinimalFirewall.csproj
+          $expectedVersion = [version](($project.Project.PropertyGroup | Where-Object { $_.FileVersion } | Select-Object -First 1).FileVersion)
+          $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe[0].FullName)
+          $actualVersion = [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)
+          if ($actualVersion -ne $expectedVersion) {
+            throw "Unexpected executable version $actualVersion; expected $expectedVersion."
+          }
+          $hash = (Get-FileHash -LiteralPath $exe[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          New-Item -ItemType Directory -Force review-dist | Out-Null
+          $asset = "review-dist/$env:ASSET_NAME"
+          Copy-Item -LiteralPath $exe[0].FullName -Destination $asset
+          $checksum = "$hash  $env:ASSET_NAME"
+          Set-Content -LiteralPath "$asset.sha256" -Value $checksum -NoNewline -Encoding ascii
+          if ((Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash -or
+              (Get-Content -LiteralPath "$asset.sha256" -Raw) -cne $checksum) {
+            throw 'Review artifact checksum verification failed.'
+          }
+          Write-Host "Verified x64 executable $actualVersion, SHA-256 $hash"
+
+      - name: Upload review package artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mfw-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            review-dist/Minimal.Firewall.exe
+            review-dist/Minimal.Firewall.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
