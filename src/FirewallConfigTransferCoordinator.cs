@@ -342,6 +342,13 @@ internal sealed class FirewallConfigTransferCoordinator
                 return false;
             }
 
+            if (FirewallRuleCreationMapper.HasPackageScope(rule))
+            {
+                failureReason = $"Advanced rule #{index + 1}: {FirewallRuleCreationMapper.PackageScopeUnavailable}";
+                container = null;
+                return false;
+            }
+
             // Older exported backups may omit Status. The existing rule-creation path
             // treated any non-Allow value as Block; make that legacy behavior explicit and fail-closed.
             if (string.IsNullOrWhiteSpace(rule.Status))

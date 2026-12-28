@@ -122,7 +122,7 @@ By leveraging the battle-tested Windows Defender Firewall, Minimal Firewall avoi
 
 - Follows Microsoft's [best practices](https://support.microsoft.com/en-us/windows/risks-of-allowing-apps-through-windows-firewall-654559af-3f54-3dcf-349f-71ccd90bcc5c) for firewall management by favoring application-based rules over risky port-based rules.
     
-- Rules are program-specific, tied to an executable's path or a UWP app's Package Family Name, preventing malicious programs from impersonating an allowed app on the same port.
+- Program-specific rules use executable paths. Store (UWP) package-scoped creation, replacement and re-import are refused: the current COM rule writer cannot enforce a package SID. A package name in a description does not restrict traffic. Existing rules are not automatically changed; review older app-created UWP rules in Windows Firewall before relying on them.
     
 
 ## Technical Architecture

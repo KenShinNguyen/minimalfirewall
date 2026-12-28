@@ -591,42 +591,9 @@ namespace MinimalFirewall
 
         public void ApplyUwpRuleChange(List<UwpApp> uwpApps, string action)
         {
-            var validApps = new List<UwpApp>();
-            var cachedUwpApps = _dataService.LoadUwpAppsFromCache();
-            var cachedPfnSet = new HashSet<string>(cachedUwpApps.Select(a => a.PackageFamilyName), StringComparer.OrdinalIgnoreCase);
-
-            foreach (var app in uwpApps)
-            {
-                if (cachedPfnSet.Contains(app.PackageFamilyName))
-                {
-                    validApps.Add(app);
-                }
-                else
-                {
-                    activityLogger.LogDebug($"[Validation] Skipped creating rule for non-existent UWP app: {app.Name} ({app.PackageFamilyName})");
-                }
-            }
-
-            if (validApps.Count == 0)
-            {
-                return;
-            }
-
-            var packageFamilyNames = validApps.Select(app => app.PackageFamilyName).ToList();
-            // DeleteUwpRules already removes the old rules; new rules reuse the same
-            // names, so deleting the returned names afterwards would destroy them.
-            var deleteResult = _ruleLifecycleBackend.DeleteUwp(packageFamilyNames);
-            if (!deleteResult.Succeeded)
-            {
-                LogLifecycleFailure(deleteResult, "Delete conflicting UWP rules failed.");
-                return;
-            }
-            foreach (var app in validApps)
-            {
-                void createRule(string name, Directions dir, Actions act) => CreateUwpRule(name, app.PackageFamilyName, dir, act, ProtocolTypes.Any.Value);
-                ApplyRuleAction(app.Name, action, createRule);
-                activityLogger.LogChange("UWP Rule Changed", action + " for " + app.Name);
-            }
+            // INetFwRules.Add does not support rules with LocalAppPackageId.
+            // A PFN in Description is NOT an application filter. Fail before DeleteUwp.
+            throw new NotSupportedException(FirewallRuleCreationMapper.PackageScopeUnavailable);
         }
 
         private void ExecuteRuleDeletion(
@@ -2048,12 +2015,6 @@ namespace MinimalFirewall
             BuildAndCreateRule(name, "", MFWConstants.MainRuleGroup, direction, action, protocol, appPath!, serviceName, RuleType.Service, remoteAddresses);
         }
 
-        private void CreateUwpRule(string name, string packageFamilyName, Directions direction, Actions action, int protocol)
-        {
-            activityLogger.LogDebug($"Creating UWP Rule: '{name}' for PFN '{packageFamilyName}'");
-            BuildAndCreateRule(name, MFWConstants.UwpDescriptionPrefix + packageFamilyName, MFWConstants.MainRuleGroup, direction, action, protocol, "", "", RuleType.UWP);
-        }
-
         public async Task DeleteGroupAsync(string groupName)
         {
             await Task.Run(() =>
@@ -2395,6 +2356,7 @@ namespace MinimalFirewall
                 Description = rule.Description,
                 Grouping = rule.Grouping,
                 Type = rule.Type,
+                LocalAppPackageId = rule.LocalAppPackageId,
                 WildcardDefinition = rule.WildcardDefinition is null
                     ? null
                     : CloneWildcardRuleForExport(rule.WildcardDefinition),

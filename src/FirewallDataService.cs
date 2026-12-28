@@ -439,7 +439,7 @@ namespace MinimalFirewall
 
         private static RuleType DetermineRuleType(AdvancedRuleViewModel rule)
         {
-            if ((rule.Description != null && rule.Description.StartsWith(MFWConstants.UwpDescriptionPrefix, StringComparison.Ordinal)) ||
+            if (FirewallRuleCreationMapper.HasPackageScope(rule) ||
                  (rule.ApplicationName != null && rule.ApplicationName.StartsWith('@')) ||
                 (rule.Name != null && rule.Name.StartsWith('@')))
             {
@@ -516,6 +516,7 @@ namespace MinimalFirewall
             {
                 Name = string.IsNullOrEmpty(rule.Name) ? "Unnamed Rule" : rule.Name,
                 Description = rawDescription,
+                LocalAppPackageId = rule.LocalAppPackageId,
                 IsEnabled = rule.IsEnabled,
                 Status = rule.IsAllow ? "Allow" : "Block",
                 Direction = (Directions)rule.Direction,

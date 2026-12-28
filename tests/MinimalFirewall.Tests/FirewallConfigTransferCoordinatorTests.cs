@@ -50,6 +50,22 @@ public sealed class FirewallConfigTransferCoordinatorTests : IDisposable
         Assert.Contains("32-byte", failureReason, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(RuleType.UWP, "", "")]
+    [InlineData(RuleType.Advanced, "S-1-15-2-123", "")]
+    [InlineData(RuleType.Program, "", "UWP App; PFN=Example")]
+    public void PackageScopeIsNeverDroppedOnImportOrCreation(RuleType type, string sid, string description)
+    {
+        var rule = new AdvancedRuleViewModel { Name = "test", Direction = Directions.Outgoing,
+            Status = "Allow", Protocol = 256, Type = type, LocalAppPackageId = sid, Description = description };
+        var json = JsonSerializer.Serialize(new ExportContainer { AdvancedRules = [rule] },
+            ExportContainerJsonContext.Default.ExportContainer);
+        Assert.False(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(json, out var result, out var reason));
+        Assert.Null(result);
+        Assert.Contains("package-scoped", reason);
+        Assert.Throws<NotSupportedException>(() => FirewallRuleCreationMapper.FromViewModel(rule, null, null));
+    }
+
     [Fact]
     public void TryDeserializeAndValidate_InvalidRuleFields_RejectsWholePayload()
     {

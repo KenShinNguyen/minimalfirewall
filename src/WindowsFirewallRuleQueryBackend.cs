@@ -288,7 +288,8 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
             (int)rule.Profiles,
             rule.Grouping ?? string.Empty,
             rule.InterfaceTypes ?? string.Empty,
-            rule.IcmpTypesAndCodes ?? string.Empty);
+            rule.IcmpTypesAndCodes ?? string.Empty,
+            rule is INetFwRule3 r3 ? r3.LocalAppPackageId ?? string.Empty : string.Empty);
 
     private static FirewallRuleQueryResult<T> Execute<T>(
         string operationName,

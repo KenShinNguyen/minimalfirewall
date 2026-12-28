@@ -244,6 +244,11 @@ namespace MinimalFirewall
                         return;
                     }
 
+                    if (aggRule.UnderlyingRules!.Any(FirewallRuleCreationMapper.HasPackageScope))
+                    {
+                        ShowPackageScopeUnavailable();
+                        return;
+                    }
                     using var dialog = new CreateAdvancedRuleForm(_actionsService, originalRule, _appSettings);
                     if (dialog.ShowDialog(FindForm()) == DialogResult.OK)
                     {
@@ -289,11 +294,20 @@ namespace MinimalFirewall
         {
             if (sender is not ToolStripMenuItem menuItem || menuItem.Tag?.ToString() is not string action) return;
 
-            foreach (var item in GetSelectedRules())
+            var selected = GetSelectedRules();
+            if (selected.Any(item => item.UnderlyingRules.Any(FirewallRuleCreationMapper.HasPackageScope)))
+            {
+                ShowPackageScopeUnavailable();
+                return;
+            }
+            foreach (var item in selected)
             {
                 _mainViewModel.ApplyRuleChange(item, action);
             }
         }
+
+        private static void ShowPackageScopeUnavailable() =>
+            Messenger.MessageBox(FirewallRuleCreationMapper.PackageScopeUnavailable, "Package-scoped rule", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
         private void RulesContextMenu_Opening(object sender, CancelEventArgs e)
         {
@@ -325,6 +339,11 @@ namespace MinimalFirewall
             var originalRule = aggRule.UnderlyingRules?.FirstOrDefault();
             if (originalRule == null) return;
 
+            if (aggRule.UnderlyingRules!.Any(FirewallRuleCreationMapper.HasPackageScope))
+            {
+                ShowPackageScopeUnavailable();
+                return;
+            }
             string currentDescription = originalRule.Description ?? "";
             string currentDomains = "";
 

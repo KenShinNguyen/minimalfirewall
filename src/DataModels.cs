@@ -114,8 +114,7 @@ public class AdvancedRuleViewModel
     public DateTime? DateAdded { get; set; }
     public string AutoAllowedPublisher { get; set; } = string.Empty;
 
-    /// <summary>App package (AppContainer) SID the rule is limited to; read only for rule review.</summary>
-    [JsonIgnore]
+    /// <summary>App package (AppContainer) SID the rule is limited to; preserved in backup so it cannot be mistaken for an unscoped rule.</summary>
     public string LocalAppPackageId { get; set; } = string.Empty;
 
     // Checks if all firewall-relevant properties match (Case-Insensitive for strings)
@@ -134,6 +133,7 @@ public class AdvancedRuleViewModel
                Eq(Status, other.Status) &&
                Direction == other.Direction &&
                Protocol == other.Protocol &&
+               Eq(LocalAppPackageId, other.LocalAppPackageId) &&
                Eq(ApplicationName, other.ApplicationName) &&
                Eq(ServiceName, other.ServiceName) &&
                Eq(LocalPorts, other.LocalPorts) &&
