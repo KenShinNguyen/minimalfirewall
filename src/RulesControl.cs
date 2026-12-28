@@ -277,7 +277,7 @@ namespace MinimalFirewall
             }
         }
 
-        private void DeleteRuleMenuItem_Click(object _, EventArgs _1)
+        private async void DeleteRuleMenuItem_Click(object _, EventArgs _1)
         {
             var items = GetSelectedRules();
             if (items.Count > 0)
@@ -285,7 +285,8 @@ namespace MinimalFirewall
                 var result = Messenger.MessageBox($"Are you sure you want to delete the {items.Count} selected rule(s)?", "Confirm Deletion", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (result == DialogResult.No) return;
 
-                _mainViewModel.DeleteRules(items);
+                if (!await _mainViewModel.DeleteRulesAsync(items) && !IsDisposed)
+                    Messenger.MessageBox("A wildcard could not be deleted. Check the activity log.", "Delete Rule", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 ApplyRulesFilters();
             }
         }

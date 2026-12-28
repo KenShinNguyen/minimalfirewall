@@ -302,7 +302,8 @@ public enum FirewallTaskType
     DeleteAllApplicationRules,
     ReplaceApplicationRules,
     DeleteSelectedRule,
-    ApplyWildcardMatch
+    ApplyWildcardMatch,
+    SaveAndApplyWildcardMatch
 }
 
 /// <summary>Upstream: wildcard matches are applied on the background queue, off the event listener thread.</summary>

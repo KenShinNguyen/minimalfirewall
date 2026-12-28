@@ -845,7 +845,7 @@ namespace MinimalFirewall
             RulesListUpdated?.Invoke();
         }
 
-        public void DeleteRules(List<AggregatedRuleViewModel> rulesToDelete)
+        public async Task<bool> DeleteRulesAsync(List<AggregatedRuleViewModel> rulesToDelete)
         {
             var wildcardRulesToDelete = rulesToDelete
                 .Where(i => i.Type == RuleType.Wildcard && i.WildcardDefinition != null)
@@ -855,11 +855,14 @@ namespace MinimalFirewall
                 .Where(i => i.Type != RuleType.Wildcard)
                 .SelectMany(i => i.UnderlyingRules.Select(r => r.Name))
                 .ToList();
+            bool succeeded = true;
             foreach (var wildcardRule in wildcardRulesToDelete)
             {
                 var payload = new DeleteWildcardRulePayload { Wildcard = wildcardRule };
-                _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.DeleteWildcardRules, payload, "Deleting wildcard rule..."));
-                _wildcardRuleService.RemoveRule(wildcardRule);
+                if (await _backgroundTaskService.EnqueueAndWaitAsync(FirewallTaskType.RemoveWildcardRule, payload, "Deleting wildcard rule..."))
+                    AllAggregatedRules.RemoveAll(r => rulesToDelete.Contains(r) && r.WildcardDefinition == wildcardRule);
+                else
+                    succeeded = false;
             }
 
             if (standardRuleNamesToDelete.Count > 0)
@@ -868,7 +871,8 @@ namespace MinimalFirewall
                 _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.DeleteAdvancedRules, payload, $"Deleting {standardRuleNamesToDelete.Count} rules..."));
             }
 
-            AllAggregatedRules.RemoveAll(rulesToDelete.Contains);
+            AllAggregatedRules.RemoveAll(r => r.Type != RuleType.Wildcard && rulesToDelete.Contains(r));
+            return succeeded;
         }
 
         public static AggregatedRuleViewModel CreateAggregatedRuleFromAdvancedRule(AdvancedRuleViewModel advancedRule)
@@ -1082,13 +1086,8 @@ namespace MinimalFirewall
         }
 
         /// <summary>Saves the wildcard and applies it to this connection. Returns whether its firewall rules were created.</summary>
-        public Task<bool> CreateWildcardRuleAsync(PendingConnectionViewModel pending, WildcardRule newRule)
+        public async Task<bool> CreateWildcardRuleAsync(PendingConnectionViewModel pending, WildcardRule newRule)
         {
-            _eventListenerService.SnoozeNotificationsForApp(pending.AppPath, TimeSpan.FromSeconds(10));
-            _eventListenerService.ClearPendingNotification(pending.AppPath, pending.Direction);
-
-            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.AddWildcardRule, newRule, "Saving wildcard definition..."));
-
             // Create the rules for this app from the wildcard itself, so they carry its tag and are
             // removed with it, instead of a separate per-app rule (upstream).
             var payload = new ApplyWildcardMatchPayload
@@ -1098,8 +1097,13 @@ namespace MinimalFirewall
                 Rule = newRule,
                 ServicesConfirmed = pending.ServicesConfirmed
             };
+            if (!await _backgroundTaskService.EnqueueAndWaitAsync(FirewallTaskType.SaveAndApplyWildcardMatch, payload, "Saving and applying wildcard definition..."))
+                return false;
+
+            _eventListenerService.SnoozeNotificationsForApp(pending.AppPath, TimeSpan.FromSeconds(10));
+            _eventListenerService.ClearPendingNotification(pending.AppPath, pending.Direction);
             PendingConnections.Remove(pending);
-            return _backgroundTaskService.ApplyWildcardMatchAsync(payload);
+            return true;
         }
 
         public async Task CleanUpOrphanedRulesAsync()

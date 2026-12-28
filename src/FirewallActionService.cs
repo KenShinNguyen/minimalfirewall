@@ -2030,33 +2030,41 @@ namespace MinimalFirewall
 
         public void DeleteAllMfwRules()
         {
-            var result = _ruleLifecycleBackend.DeleteAllMfwRules();
-            if (!result.Succeeded)
+            var saved = _wildcardRuleService.GetRules();
+            _wildcardRuleService.ReplaceForImport(saved, []);
+            try
             {
-                LogLifecycleFailure(result, "DeleteAllMfwRules failed.");
-                return;
+                var result = _ruleLifecycleBackend.DeleteAllMfwRules();
+                if (!result.Succeeded)
+                    throw new InvalidOperationException($"Could not delete all firewall rules: {result.Error}");
+            }
+            catch
+            {
+                // Restore the definitions, without overwriting a concurrent edit.
+                _wildcardRuleService.ReplaceForImport([], saved);
+                throw;
             }
 
-            _wildcardRuleService.ClearRules();
             activityLogger.LogChange("Bulk Delete", "All Minimal Firewall rules deleted by user.");
         }
 
-        public void UpdateWildcardRule(WildcardRule oldRule, WildcardRule newRule)
+        public bool UpdateWildcardRule(WildcardRule oldRule, WildcardRule newRule)
         {
             // Keep the old rules when the edit was refused: their definition is still the active one.
             if (!_wildcardRuleService.UpdateRule(oldRule, newRule))
             {
                 activityLogger.LogDebug($"[Wildcard] Edit of '{oldRule.FolderPath}' not applied: the definition no longer exists or another wildcard already covers '{newRule.FolderPath}' ({newRule.ExeName}).");
-                return;
+                return false;
             }
 
             DeleteRulesForWildcard(oldRule);
             activityLogger.LogChange("Wildcard Rule Updated", newRule.FolderPath);
+            return true;
         }
 
         public void RemoveWildcardRule(WildcardRule rule)
         {
-            _wildcardRuleService.RemoveRule(rule);
+            if (!_wildcardRuleService.RemoveRule(rule)) return;
             DeleteRulesForWildcard(rule);
             activityLogger.LogChange("Wildcard Rule Removed", rule.FolderPath);
         }

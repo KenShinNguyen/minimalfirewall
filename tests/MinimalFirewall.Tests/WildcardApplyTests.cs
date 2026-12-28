@@ -118,6 +118,60 @@ public sealed class WildcardApplyTests
         Assert.Equal("80", Assert.Single(scope.Wildcards.GetRules()).RemotePorts);
     }
 
+    [Theory]
+    [InlineData("add")]
+    [InlineData("update")]
+    [InlineData("remove")]
+    [InlineData("clear")]
+    [InlineData("delete-all")]
+    public void FailedDefinitionWrite_PreservesDiskCacheAndGeneratedRules(string operation)
+    {
+        bool fail = false;
+        using var scope = new Scope((path, json) =>
+        {
+            if (fail) throw new IOException("test: disk full");
+            FileUtility.WriteAllTextAtomic(path, json);
+        });
+        var existing = Rule();
+        scope.Wildcards.AddRule(existing);
+        scope.Actions.ApplyWildcardMatch(AppPath, "", existing);
+        var bytesBefore = File.ReadAllBytes(scope.ConfigPath);
+        var firewallBefore = Assert.Single(scope.Backend.Rules);
+        var next = Rule();
+        next.ExeName = "other.exe";
+        fail = true;
+
+        Assert.Throws<IOException>(() =>
+        {
+            switch (operation)
+            {
+                case "add": scope.Wildcards.AddRule(next); break;
+                case "update": scope.Actions.UpdateWildcardRule(existing, next); break;
+                case "remove": scope.Actions.RemoveWildcardRule(existing); break;
+                case "clear": scope.Wildcards.ClearRules(); break;
+                case "delete-all": scope.Actions.DeleteAllMfwRules(); break;
+                default: throw new ArgumentOutOfRangeException(nameof(operation));
+            }
+        });
+
+        Assert.Equal(bytesBefore, File.ReadAllBytes(scope.ConfigPath));
+        Assert.Same(existing, Assert.Single(scope.Wildcards.GetRules()));
+        Assert.Same(existing, scope.Wildcards.Match(AppPath));
+        Assert.Null(scope.Wildcards.Match(@"C:\Apps\other.exe"));
+        Assert.Equal(firewallBefore, Assert.Single(scope.Backend.Rules));
+    }
+
+    [Fact]
+    public async Task SaveAndApply_WhenSaveFails_DoesNotInstallDerivedRule()
+    {
+        using var scope = new Scope((_, _) => throw new UnauthorizedAccessException("test: write denied"));
+        Assert.False(await scope.Tasks.EnqueueAndWaitAsync(FirewallTaskType.SaveAndApplyWildcardMatch,
+            new ApplyWildcardMatchPayload { AppPath = AppPath, Rule = Rule() }, "test save/apply"));
+        Assert.Empty(scope.Wildcards.GetRules());
+        Assert.Empty(scope.Backend.Rules);
+        Assert.False(File.Exists(scope.ConfigPath));
+    }
+
     private static WildcardRule Rule() => new()
     {
         FolderPath = @"C:\Apps",
@@ -137,10 +191,12 @@ public sealed class WildcardApplyTests
         public BackgroundFirewallTaskService Tasks { get; }
         public FirewallEventListenerService Listener { get; }
 
-        public Scope()
+        public string ConfigPath => Path.Combine(_directory, "wildcard_rules.json");
+
+        public Scope(Action<string, string>? writeAtomic = null)
         {
             Directory.CreateDirectory(_directory);
-            Wildcards = new WildcardRuleService(Path.Combine(_directory, "wildcard_rules.json"));
+            Wildcards = new WildcardRuleService(ConfigPath, writeAtomic);
             var data = new FirewallDataService(
                 Wildcards,
                 new UwpService(Path.Combine(_directory, "uwp_apps.json")),

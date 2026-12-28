@@ -83,10 +83,13 @@ namespace MinimalFirewall
         }
 
         /// <summary>Applies a wildcard on the queue. Returns whether all its firewall rules were created.</summary>
-        internal async Task<bool> ApplyWildcardMatchAsync(ApplyWildcardMatchPayload payload)
+        internal Task<bool> ApplyWildcardMatchAsync(ApplyWildcardMatchPayload payload) =>
+            EnqueueAndWaitAsync(FirewallTaskType.ApplyWildcardMatch, payload, "Applying wildcard match...");
+
+        internal async Task<bool> EnqueueAndWaitAsync(FirewallTaskType type, object payload, string description)
         {
             var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            EnqueueTask(new FirewallTask(FirewallTaskType.ApplyWildcardMatch, payload, "Applying wildcard match...")
+            EnqueueTask(new FirewallTask(type, payload, description)
             {
                 Completion = completion
             });
@@ -238,7 +241,7 @@ namespace MinimalFirewall
                     _activityLogger.LogDebug($"[Cache] Invalidated MFW Rules cache after task batch completed.");
                 }
 
-                if (result.RequiresWildcardRefresh && queueCount == 0)
+                if (result.RequiresWildcardRefresh || task.TaskType == FirewallTaskType.SaveAndApplyWildcardMatch)
                 {
                     SafeInvoke(WildcardRulesChanged, nameof(WildcardRulesChanged));
                 }
@@ -371,6 +374,12 @@ namespace MinimalFirewall
             catch (ObjectDisposedException) { return 0; }
         }
 
+        private void SaveNewWildcard(WildcardRule rule)
+        {
+            if (!_wildcardRuleService.AddRule(rule))
+                throw new InvalidOperationException("Another wildcard already covers this folder and program.");
+        }
+
         // Map the TaskType enum 
         private Dictionary<FirewallTaskType, IFirewallTaskHandler> RegisterHandlers()
         {
@@ -420,11 +429,21 @@ namespace MinimalFirewall
                 [FirewallTaskType.AcceptAllForeignRules] = new ActionHandler<AllForeignRuleChangesPayload>(
                 p => _actionsService.AcceptAllForeignRules(p.Changes), TaskResult.None),
                 [FirewallTaskType.AddWildcardRule] = new ActionHandler<WildcardRule>(
-                p => _wildcardRuleService.AddRule(p), TaskResult.WildcardOnly),
+                p => SaveNewWildcard(p), TaskResult.WildcardOnly),
+                [FirewallTaskType.SaveAndApplyWildcardMatch] = new ActionHandler<ApplyWildcardMatchPayload>(
+                    p =>
+                    {
+                        SaveNewWildcard(p.Rule);
+                        _actionsService.ApplyWildcardMatch(p.AppPath, p.ServiceName, p.Rule, p.ServicesConfirmed);
+                    }, new TaskResult(true, true)),
                 [FirewallTaskType.ApplyWildcardMatch] = new ActionHandler<ApplyWildcardMatchPayload>(
                 p => _actionsService.ApplyWildcardMatch(p.AppPath, p.ServiceName, p.Rule, p.ServicesConfirmed), TaskResult.CacheOnly),
                 [FirewallTaskType.UpdateWildcardRule] = new ActionHandler<UpdateWildcardRulePayload>(
-                p => _actionsService.UpdateWildcardRule(p.OldRule, p.NewRule), new TaskResult(true, true)),
+                p =>
+                    {
+                        if (!_actionsService.UpdateWildcardRule(p.OldRule, p.NewRule))
+                            throw new InvalidOperationException("The definition has changed or its new target is already in use.");
+                    }, new TaskResult(true, true)),
                 [FirewallTaskType.RemoveWildcardRule] = new ActionHandler<DeleteWildcardRulePayload>(
                 p => _actionsService.RemoveWildcardRule(p.Wildcard), new TaskResult(true, true)),
                 [FirewallTaskType.DeleteWildcardRules] = new ActionHandler<DeleteWildcardRulePayload>(

@@ -49,7 +49,7 @@ namespace MinimalFirewall
             _bindingSource.DataSource = null;
         }
 
-        private void addRuleButton_Click(object sender, EventArgs e)
+        private async void addRuleButton_Click(object sender, EventArgs e)
         {
             if (_wildcardRuleService == null || _appSettings == null || _backgroundTaskService == null)
             {
@@ -61,14 +61,12 @@ namespace MinimalFirewall
             {
                 var newRule = form.NewRule;
 
-                _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.AddWildcardRule, newRule));
-
-                _bindingSource.Add(newRule);
-                _bindingSource.ResetBindings(false);
+                if (!await _backgroundTaskService.EnqueueAndWaitAsync(FirewallTaskType.AddWildcardRule, newRule, "Adding wildcard definition..."))
+                    ShowMutationError();
             }
         }
 
-        private void editRuleButton_Click(object sender, EventArgs e)
+        private async void editRuleButton_Click(object sender, EventArgs e)
         {
             if (_wildcardRuleService == null || _appSettings == null || _backgroundTaskService == null)
             {
@@ -87,18 +85,12 @@ namespace MinimalFirewall
                 var updatedRule = form.NewRule;
                 var payload = new UpdateWildcardRulePayload { OldRule = selectedRule, NewRule = updatedRule };
 
-                _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.UpdateWildcardRule, payload));
-
-                int index = _bindingSource.IndexOf(selectedRule);
-                if (index >= 0)
-                {
-                    _bindingSource[index] = updatedRule;
-                    _bindingSource.ResetBindings(false);
-                }
+                if (!await _backgroundTaskService.EnqueueAndWaitAsync(FirewallTaskType.UpdateWildcardRule, payload, "Updating wildcard definition..."))
+                    ShowMutationError();
             }
         }
 
-        private void deleteRuleButton_Click(object sender, EventArgs e)
+        private async void deleteRuleButton_Click(object sender, EventArgs e)
         {
             if (wildcardDataGridView.SelectedRows.Count == 0 || _backgroundTaskService == null)
             {
@@ -109,11 +101,11 @@ namespace MinimalFirewall
 
             if (result == DialogResult.Yes)
             {
-                DeleteSelectedRules(FirewallTaskType.RemoveWildcardRule, removeFromUi: true);
+                await DeleteSelectedRulesAsync(FirewallTaskType.RemoveWildcardRule);
             }
         }
 
-        private void deleteDefinitionOnlyToolStripMenuItem_Click(object sender, EventArgs e)
+        private async void deleteDefinitionOnlyToolStripMenuItem_Click(object sender, EventArgs e)
         {
             if (wildcardDataGridView.SelectedRows.Count == 0)
             {
@@ -124,11 +116,11 @@ namespace MinimalFirewall
 
             if (result == DialogResult.Yes)
             {
-                DeleteSelectedRules(FirewallTaskType.RemoveWildcardDefinitionOnly, removeFromUi: true);
+                await DeleteSelectedRulesAsync(FirewallTaskType.RemoveWildcardDefinitionOnly);
             }
         }
 
-        private void deleteAllGeneratedRulesToolStripMenuItem_Click(object sender, EventArgs e)
+        private async void deleteAllGeneratedRulesToolStripMenuItem_Click(object sender, EventArgs e)
         {
             if (wildcardDataGridView.SelectedRows.Count == 0)
             {
@@ -139,14 +131,14 @@ namespace MinimalFirewall
 
             if (result == DialogResult.Yes)
             {
-                DeleteSelectedRules(FirewallTaskType.DeleteWildcardRules, removeFromUi: false);
-                MessageBox.Show("The generated rules for the selected definitions have been queued for deletion.", "Task Queued", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await DeleteSelectedRulesAsync(FirewallTaskType.DeleteWildcardRules);
             }
         }
 
 
-        private void DeleteSelectedRules(FirewallTaskType taskType, bool removeFromUi)
+        private async Task DeleteSelectedRulesAsync(FirewallTaskType taskType)
         {
+            if (_backgroundTaskService == null) return;
             var itemsToProcess = new List<WildcardRule>();
             foreach (DataGridViewRow row in wildcardDataGridView.SelectedRows)
             {
@@ -159,18 +151,18 @@ namespace MinimalFirewall
             foreach (var rule in itemsToProcess)
             {
                 var payload = new DeleteWildcardRulePayload { Wildcard = rule };
-                _backgroundTaskService?.EnqueueTask(new FirewallTask(taskType, payload));
-
-                if (removeFromUi)
+                if (!await _backgroundTaskService.EnqueueAndWaitAsync(taskType, payload, "Removing wildcard rules..."))
                 {
-                    _bindingSource.Remove(rule);
+                    ShowMutationError();
+                    break;
                 }
             }
+        }
 
-            if (removeFromUi)
-            {
-                _bindingSource.ResetBindings(false);
-            }
+        private void ShowMutationError()
+        {
+            if (!IsDisposed && !Disposing)
+                MessageBox.Show("The wildcard operation did not complete. Check the activity log for details.", "Wildcard Rules", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private void wildcardDataGridView_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
