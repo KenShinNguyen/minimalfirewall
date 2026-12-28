@@ -10,16 +10,38 @@ internal static class TemporaryGrantExpiryDefinition
 {
     internal const string SystemSid = "S-1-5-18";
     internal const string RulePrefix = "MFW - Temp Allow - ";
+    internal const string AllowAllRulePrefix = RulePrefix + "All Outbound - ";
     internal static string TaskName(Guid id) => $"Minimal Firewall Temporary Rule {id:N}";
     internal static string NameSuffix(Guid id) => $" [{id:N}]";
     internal static bool HasMatchingIdentity(string name, string description)
+        => TryGetIdentity(name, description, out _);
+
+    private static bool TryGetIdentity(string name, string description, out Guid id)
     {
+        id = default;
         // The GUID in the display name and in the marker must agree after a restart.
         int start = name.LastIndexOf(" [", StringComparison.Ordinal);
         return start >= 0 && name.EndsWith(']') &&
-            Guid.TryParseExact(name.AsSpan(start + 2, name.Length - start - 3), "N", out var id) &&
+            Guid.TryParseExact(name.AsSpan(start + 2, name.Length - start - 3), "N", out id) &&
             description == Marker(id);
     }
+    // Exact COM deletion renames a rule before deleting it. Keep the grant's
+    // identity recognizable even if the process crashes between those calls.
+    internal static (string Name, bool IsTemporaryGrant) DeletionTransactionIdentity(
+        FirewallRuleSnapshot rule, Guid transactionId)
+    {
+        if (rule.IsAllow && rule.Grouping == MFWConstants.MainRuleGroup &&
+            rule.Name.StartsWith(RulePrefix, StringComparison.Ordinal) &&
+            TryGetIdentity(rule.Name, rule.Description, out Guid grantId))
+        {
+            string prefix = rule.Name.StartsWith(AllowAllRulePrefix, StringComparison.Ordinal)
+                ? AllowAllRulePrefix : RulePrefix;
+            return ($"{prefix}Delete-{transactionId:N}{NameSuffix(grantId)}", true);
+        }
+
+        return ($"MFW-Delete-{transactionId:N}", false);
+    }
+
     internal static string Marker(Guid id) => $"Minimal Firewall temporary allowance: {id:N}";
 
     internal static string BuildTaskXml(Guid grantId, DateTime expiryUtc)
@@ -75,29 +97,36 @@ internal static class TemporaryGrantExpiryDefinition
             if ([DateTime]::UtcNow.Ticks -lt {{expiryUtc.Ticks.ToString(CultureInfo.InvariantCulture)}}) { exit 0 }
             $mutex = $null
             $locked = $false
+            $mutexStateKnown = $true
             try {
-                try { $mutex = [Threading.Mutex]::OpenExisting('Global\{{taskName}}') }
-                catch [Threading.WaitHandleCannotBeOpenedException] {}
-                if ($null -ne $mutex) {
-                    try { $locked = $mutex.WaitOne(0) }
-                    catch [Threading.AbandonedMutexException] { $locked = $true }
+                try {
+                    if ([Threading.Mutex]::TryOpenExisting('Global\{{taskName}}', [ref]$mutex)) {
+                        try { $locked = $mutex.WaitOne(0) }
+                        catch [Threading.AbandonedMutexException] { $locked = $true }
+                    }
                 }
+                catch { $mutexStateKnown = $false }
                 Import-Module "$PSHOME\Modules\NetSecurity\NetSecurity.psd1"
-                $rules = @(Get-NetFirewallRule -PolicyStore PersistentStore -All | Where-Object {
-                    $_.Action -eq 'Allow' -and $_.Group -eq '{{MFWConstants.MainRuleGroup}}' -and
-                    $_.DisplayName.StartsWith('{{RulePrefix}}') -and
-                    $_.DisplayName.EndsWith('{{NameSuffix(grantId)}}') -and
-                    $_.Description -eq '{{Marker(grantId)}}'
-                })
+                function Get-GrantRules {
+                    Get-NetFirewallRule -PolicyStore PersistentStore -All | Where-Object {
+                        $_.Action -eq 'Allow' -and $_.Group -eq '{{MFWConstants.MainRuleGroup}}' -and
+                        $_.DisplayName.StartsWith('{{RulePrefix}}') -and
+                        $_.DisplayName.EndsWith('{{NameSuffix(grantId)}}') -and
+                        $_.Description -eq '{{Marker(grantId)}}'
+                    }
+                }
+                $rules = @(Get-GrantRules)
                 if ($rules.Count -gt 0) {
                     Remove-NetFirewallRule -InputObject $rules -Confirm:$false
                 }
                 # Keep checking briefly after expiry in case a native write
                 # submitted before an abrupt process exit is still settling.
                 # A stalled UI must not block expiry or cause us to stop retrying.
-                if ($null -ne $mutex -and !$locked) { exit 0 }
+                if (!$mutexStateKnown -or ($null -ne $mutex -and !$locked)) { exit 0 }
                 if ([DateTime]::UtcNow.Ticks -lt ({{expiryUtc.Ticks.ToString(CultureInfo.InvariantCulture)}} + [TimeSpan]::FromMinutes(5).Ticks)) { exit 0 }
-                # Leave the task registered on any failure so it runs again.
+                # Verify the actual store, not just completion of a remove call.
+                # Leave the task registered on any uncertainty so it runs again.
+                if (@(Get-GrantRules).Count -ne 0) { exit 0 }
                 $scheduler = New-Object -ComObject 'Schedule.Service'
                 $scheduler.Connect()
                 $scheduler.GetFolder('\').DeleteTask('{{taskName}}', 0)

@@ -170,7 +170,20 @@ namespace MinimalFirewall
         }
 
         internal const string TemporaryRulePrefix = TemporaryGrantExpiryDefinition.RulePrefix;
-        internal const string TemporaryAllowAllRulePrefix = TemporaryRulePrefix + "All Outbound - ";
+        internal const string TemporaryAllowAllRulePrefix = TemporaryGrantExpiryDefinition.AllowAllRulePrefix;
+
+        private static bool IsOwnedTemporaryRule(FirewallRuleSnapshot rule, string? marker = null)
+            => rule.IsAllow &&
+               rule.Name.StartsWith(TemporaryRulePrefix, StringComparison.OrdinalIgnoreCase) &&
+               (rule.Grouping == MFWConstants.MainRuleGroup || rule.Grouping == "Minimal Firewall") &&
+               (marker == null || rule.Description == marker) &&
+               (TemporaryGrantExpiryDefinition.HasMatchingIdentity(rule.Name, rule.Description) ||
+                // Compatibility for pre-task rules with the old, non-bracketed names.
+                (!rule.Name.EndsWith(']') &&
+                 (rule.Description == "Temporarily allowed by Minimal Firewall." ||
+                  rule.Description == "Temporarily allows all outbound traffic." ||
+                  rule.Description == "Limited to one remote address because the Windows service was unknown." ||
+                  (rule.Description.Length == 0 && rule.ServiceName.Length > 0))));
 
         // The tracking file and display names are not authority to delete an unrelated Windows rule.
         private FirewallRuleLifecycleOperationResult DeleteOwnedTemporaryRules(IReadOnlyCollection<string> names, string? marker = null)
@@ -180,17 +193,7 @@ namespace MinimalFirewall
                 return FirewallRuleLifecycleOperationResult.Failure(query.Error ?? "Incomplete firewall rule inventory.", query.Exception);
 
             var targets = names.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var owned = query.Value.Where(r => targets.Contains(r.Name) && r.IsAllow &&
-                r.Name.StartsWith(TemporaryRulePrefix, StringComparison.OrdinalIgnoreCase) &&
-                (r.Grouping == MFWConstants.MainRuleGroup || r.Grouping == "Minimal Firewall") &&
-                (marker == null || r.Description == marker) &&
-                (TemporaryGrantExpiryDefinition.HasMatchingIdentity(r.Name, r.Description) ||
-                 // Compatibility for pre-task rules with the old, non-bracketed names.
-                 (!r.Name.EndsWith(']') &&
-                  (r.Description == "Temporarily allowed by Minimal Firewall." ||
-                   r.Description == "Temporarily allows all outbound traffic." ||
-                   r.Description == "Limited to one remote address because the Windows service was unknown." ||
-                   (r.Description.Length == 0 && r.ServiceName.Length > 0))))).ToList();
+            var owned = query.Value.Where(r => targets.Contains(r.Name) && IsOwnedTemporaryRule(r, marker)).ToList();
             return owned.Count == 0 ? FirewallRuleLifecycleOperationResult.Success() : _ruleLifecycleBackend.DeleteExactRules(owned);
         }
 
@@ -279,23 +282,20 @@ namespace MinimalFirewall
         /// Upstream hardening: the live firewall is read too, because the tracking file can be missing,
         /// stale or unwritten after a crash.
         /// </summary>
-        public void RemoveTemporaryAllowAllRules()
+        public bool RemoveTemporaryAllowAllRules()
         {
-            List<string> liveNames = [];
             var query = _ruleQueryBackend.GetAllRuleSnapshots();
-            if (query.Succeeded && query.Value != null)
+            if (!query.Succeeded || query.Value == null || query.RuleFailures.Count > 0)
             {
-                liveNames = query.Value
-                    .Select(rule => rule.Name)
-                    .Where(name => !string.IsNullOrEmpty(name) &&
-                                   name.StartsWith(TemporaryAllowAllRulePrefix, StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-            }
-            else
-            {
-                LogQueryFailure(query, "RemoveTemporaryAllowAllRules could not read the firewall rules.");
+                LogQueryFailure(query, "RemoveTemporaryAllowAllRules could not read the complete firewall inventory.");
+                return false;
             }
 
+            static bool IsOwnedAllowAll(FirewallRuleSnapshot rule) =>
+                rule.Name.StartsWith(TemporaryAllowAllRulePrefix, StringComparison.OrdinalIgnoreCase) &&
+                IsOwnedTemporaryRule(rule);
+
+            var liveNames = query.Value.Where(IsOwnedAllowAll).Select(rule => rule.Name);
             var trackedNames = _temporaryRuleManager.GetActiveRules().Keys
                 .Concat(_temporaryRuleManager.GetExpiredRules().Keys)
                 .Where(name => name.StartsWith(TemporaryAllowAllRulePrefix, StringComparison.OrdinalIgnoreCase));
@@ -305,7 +305,7 @@ namespace MinimalFirewall
                 .ToList();
             if (names.Count == 0)
             {
-                return;
+                return true;
             }
 
             // Keep the tracking records when deletion fails, so a later startup can retry.
@@ -313,7 +313,16 @@ namespace MinimalFirewall
             if (!result.Succeeded)
             {
                 LogLifecycleFailure(result, "RemoveTemporaryAllowAllRules failed.");
-                return;
+                return false;
+            }
+
+            // A success response is not proof the previous grant is gone.
+            var verify = _ruleQueryBackend.GetAllRuleSnapshots();
+            if (!verify.Succeeded || verify.Value == null || verify.RuleFailures.Count > 0 ||
+                verify.Value.Any(IsOwnedAllowAll))
+            {
+                LogQueryFailure(verify, "RemoveTemporaryAllowAllRules could not verify that the previous grant is gone.");
+                return false;
             }
 
             foreach (var name in names)
@@ -326,6 +335,7 @@ namespace MinimalFirewall
             }
 
             activityLogger.LogChange("Temporary Rule Removed", "Allow all outbound traffic ended.");
+            return true;
         }
 
         private int _allowAllOperationInProgress;
@@ -352,9 +362,11 @@ namespace MinimalFirewall
             const string ruleName = TemporaryAllowAllRulePrefix + "Outbound";
             try
             {
+                if (!RemoveTemporaryAllowAllRules())
+                    throw new InvalidOperationException("A previous allow-all grant could not be removed. Refusing to create an overlapping grant.");
+
                 GrantTemporaryRules(duration, [(ruleName, (actualName, marker) =>
                 {
-                    RemoveTemporaryAllowAllRules();
                     BuildAndCreateRule(actualName, marker, MFWConstants.MainRuleGroup,
                         Directions.Outgoing, Actions.Allow, ProtocolTypes.Any.Value, "", "", RuleType.Program);
                 })]);
@@ -364,8 +376,7 @@ namespace MinimalFirewall
             catch (Exception ex)
             {
                 activityLogger.LogException("CreateTemporaryAllowAllOutbound", ex);
-                SafeShowMessageBox("Failed to allow all outbound traffic.\nCheck debug_log.txt for details.",
-                    "Allow All Outbound", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ShowAllowAllMessage("Failed to allow all outbound traffic.\nCheck debug_log.txt for details.");
                 return false;
             }
             finally
@@ -373,6 +384,9 @@ namespace MinimalFirewall
                 Volatile.Write(ref _allowAllOperationInProgress, 0);
             }
         }
+
+        protected virtual void ShowAllowAllMessage(string text)
+            => SafeShowMessageBox(text, "Allow All Outbound", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
         private void LogQueryFailure<T>(FirewallRuleQueryResult<T> result, string message)
         {

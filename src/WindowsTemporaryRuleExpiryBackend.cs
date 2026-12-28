@@ -13,11 +13,14 @@ internal static class WindowsTemporaryRuleExpiryBackend
     {
         // Keep the task registered while a native write is still in flight.
         string taskName = TemporaryGrantExpiryDefinition.TaskName(grantId);
+        var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
         var security = new MutexSecurity();
+        security.SetOwner(administrators);
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         security.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(SystemSid),
             MutexRights.FullControl, AccessControlType.Allow));
-        using var user = WindowsIdentity.GetCurrent();
-        security.AddAccessRule(new MutexAccessRule(user.User!, MutexRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new MutexAccessRule(administrators,
+            MutexRights.FullControl, AccessControlType.Allow));
         using var creation = MutexAcl.Create(true, @"Global\" + taskName, out bool created, security);
         if (!created)
             throw new InvalidOperationException("Could not reserve temporary firewall rule cleanup.");

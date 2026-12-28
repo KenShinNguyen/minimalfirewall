@@ -154,6 +154,54 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
         Assert.Equal(new[] { blocked, foreign, normal }, backend.Rules);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AllowAllReplacement_WhenOldGrantCannotBeRemovedOrVerified_DoesNotArmOrCreate(bool readbackFailure)
+    {
+        Guid grantId = Guid.NewGuid();
+        var previous = Rule(TemporaryGrantExpiryDefinition.AllowAllRulePrefix + "Outbound" +
+            TemporaryGrantExpiryDefinition.NameSuffix(grantId)) with
+        {
+            Grouping = MFWConstants.MainRuleGroup,
+            Description = TemporaryGrantExpiryDefinition.Marker(grantId)
+        };
+        var backend = new InMemoryFirewallBackend
+        {
+            FailExactDeletion = !readbackFailure,
+            FailReadAfterDeletion = readbackFailure
+        };
+        backend.Seed(previous);
+        using var service = CreateService(backend);
+        service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "allowall.json"));
+        Assert.True(service.TemporaryRuleStore.Add(previous.Name, DateTime.UtcNow.AddMinutes(5)));
+        int armed = 0;
+        service.ArmTemporaryExpiry = (_, _, write) => { armed++; write(); };
+
+        Assert.False(service.CreateTemporaryAllowAllOutbound(TimeSpan.FromMinutes(5)));
+        Assert.Equal(0, armed);
+        Assert.DoesNotContain(backend.Operations, operation => operation.StartsWith("CreateRule:", StringComparison.Ordinal));
+        Assert.True(service.TemporaryRuleStore.IsTracked(previous.Name));
+        if (!readbackFailure) Assert.Contains(previous, backend.Rules);
+    }
+
+    [Fact]
+    public void AllowAllReplacement_WhenInventoryIsIncomplete_RefusesToArm()
+    {
+        var backend = new InMemoryFirewallBackend
+        {
+            SnapshotFailures = [new FirewallRuleOperationFailure("unknown", new InvalidOperationException("Unreadable rule"))]
+        };
+        using var service = CreateService(backend);
+        service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "allowall.json"));
+        int armed = 0;
+        service.ArmTemporaryExpiry = (_, _, write) => { armed++; write(); };
+
+        Assert.False(service.CreateTemporaryAllowAllOutbound(TimeSpan.FromMinutes(5)));
+        Assert.Equal(0, armed);
+        Assert.Empty(backend.Operations);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         for (int i = 0; i < 200 && !condition(); i++)
@@ -177,7 +225,10 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
             @"C:\app.exe", "", "*", "*", "*", "*", 0x7FFFFFFF, "Minimal Firewall", "All", "");
 
     private static FirewallActionsService CreateService(InMemoryFirewallBackend backend)
-        => new(
+        => new QuietFirewallActionsService(backend) { ArmTemporaryExpiry = (_, _, write) => write() };
+
+    private sealed class QuietFirewallActionsService(InMemoryFirewallBackend backend)
+        : FirewallActionsService(
             new UserActivityLogger(),
             null!,
             null!,
@@ -192,5 +243,8 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
             backend,
             backend,
             backend,
-            backend) { ArmTemporaryExpiry = (_, _, write) => write() };
+            backend)
+    {
+        protected override void ShowAllowAllMessage(string text) { }
+    }
 }

@@ -26,7 +26,55 @@ public sealed class TemporaryGrantExpiryDefinitionTests
         Assert.Contains("$_.Action -eq 'Allow'", script);
         Assert.Contains("$_.Group -eq '" + MFWConstants.MainRuleGroup + "'", script);
         Assert.Contains("Remove-NetFirewallRule -InputObject $rules", script);
+        Assert.Contains("catch { $mutexStateKnown = $false }", script);
+        string checkedReadback = "if (@(Get-GrantRules).Count -ne 0) { exit 0 }";
+        Assert.Contains(checkedReadback, script);
+        Assert.True(script.IndexOf(checkedReadback, StringComparison.Ordinal) <
+            script.IndexOf(".DeleteTask(", StringComparison.Ordinal));
         Assert.Contains("if ([DateTime]::UtcNow.Ticks -lt ", script);
         Assert.DoesNotContain("-ExecutionPolicy Bypass", args);
+    }
+
+    [Fact]
+    public void ExactDeleteTransaction_PreservesGrantIdentityAndAllowAllCategory()
+    {
+        Guid grantId = Guid.NewGuid();
+        string prefix = TemporaryGrantExpiryDefinition.AllowAllRulePrefix;
+        string description = TemporaryGrantExpiryDefinition.Marker(grantId);
+        var original = new FirewallRuleSnapshot(
+            prefix + "Outbound" + TemporaryGrantExpiryDefinition.NameSuffix(grantId),
+            description, true, 2, true, 256, "", "", "*", "*", "*", "*",
+            0x7FFFFFFF, MFWConstants.MainRuleGroup, "All", "");
+
+        var first = TemporaryGrantExpiryDefinition.DeletionTransactionIdentity(original, Guid.NewGuid());
+        var second = TemporaryGrantExpiryDefinition.DeletionTransactionIdentity(original, Guid.NewGuid());
+        Assert.True(first.IsTemporaryGrant);
+        Assert.True(second.IsTemporaryGrant);
+        Assert.NotEqual(first.Name, second.Name);
+        Assert.StartsWith(prefix, first.Name);
+        Assert.EndsWith(TemporaryGrantExpiryDefinition.NameSuffix(grantId), first.Name);
+        Assert.True(TemporaryGrantExpiryDefinition.HasMatchingIdentity(first.Name, description));
+
+        var app = original with { Name = TemporaryGrantExpiryDefinition.RulePrefix + "app" + TemporaryGrantExpiryDefinition.NameSuffix(grantId) };
+        var appTransaction = TemporaryGrantExpiryDefinition.DeletionTransactionIdentity(app, Guid.NewGuid());
+        Assert.True(appTransaction.IsTemporaryGrant);
+        Assert.StartsWith(TemporaryGrantExpiryDefinition.RulePrefix, appTransaction.Name);
+        Assert.False(appTransaction.Name.StartsWith(prefix, StringComparison.Ordinal));
+        Assert.True(TemporaryGrantExpiryDefinition.HasMatchingIdentity(appTransaction.Name, description));
+
+        // Unrelated transactions must not be labeled as owned temporary grants.
+        foreach (var unrelated in new[]
+        {
+            original with { IsAllow = false },
+            original with { Grouping = "other" },
+            original with { Description = TemporaryGrantExpiryDefinition.Marker(Guid.NewGuid()) },
+            original with { Name = "Ordinary rule " + TemporaryGrantExpiryDefinition.NameSuffix(grantId) }
+        })
+        {
+            var transaction = TemporaryGrantExpiryDefinition.DeletionTransactionIdentity(unrelated, Guid.NewGuid());
+            Assert.False(transaction.IsTemporaryGrant);
+            Assert.StartsWith("MFW-Delete-", transaction.Name);
+            Assert.False(TemporaryGrantExpiryDefinition.HasMatchingIdentity(transaction.Name, description));
+        }
     }
 }
