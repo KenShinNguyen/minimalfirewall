@@ -133,6 +133,10 @@ namespace MinimalFirewall
             string eventApp,
             HashSet<string>? eventServices)
         {
+            // Event 5157 does not establish which AppContainer package owns the process.
+            if (FirewallRuleCreationMapper.HasPackageScope(rule))
+                return false;
+
             bool ruleHasApp = !string.IsNullOrWhiteSpace(rule.ApplicationName) && rule.ApplicationName != "*";
             bool ruleHasService = !string.IsNullOrWhiteSpace(rule.ServiceName) && rule.ServiceName != "*";
 

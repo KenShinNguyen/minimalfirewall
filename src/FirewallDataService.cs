@@ -233,7 +233,9 @@ namespace MinimalFirewall
 
                 var groupedByGroupingAndProtocol = allMfwRules
                     .Where(r => r.IsEnabled)
-                    .GroupBy(r => (r.Grouping, r.ApplicationName, r.ServiceName, r.Protocol))
+                    .GroupBy(r => (r.Grouping, r.ApplicationName, r.ServiceName, r.Protocol,
+                        PackageId: r.LocalAppPackageId?.ToUpperInvariant() ?? string.Empty,
+                        LegacyPackage: FirewallPackageScope.LegacyIdentity(r.Description)))
                     .ToList();
 
                 var aggRules = new List<AggregatedRuleViewModel>();

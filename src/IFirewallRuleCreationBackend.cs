@@ -87,7 +87,7 @@ public static class FirewallRuleCreationMapper
 
     internal static bool HasPackageScope(AdvancedRuleViewModel rule) =>
         rule.Type == RuleType.UWP || !string.IsNullOrWhiteSpace(rule.LocalAppPackageId) ||
-        rule.Description?.StartsWith(MFWConstants.UwpDescriptionPrefix, StringComparison.OrdinalIgnoreCase) == true;
+        FirewallPackageScope.IsTagged(rule.Description);
 
     public static int MapActionValue(FirewallRuleCreationAction action) =>
         action switch

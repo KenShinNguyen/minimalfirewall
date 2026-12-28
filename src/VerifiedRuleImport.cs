@@ -85,8 +85,7 @@ internal sealed class VerifiedRuleImport(IFirewallRuleQueryBackend query, IFirew
         }
 
         var originals = Read();
-        if (replace && originals.Any(r => !string.IsNullOrWhiteSpace(r.LocalAppPackageId) ||
-                r.Description.StartsWith(MFWConstants.UwpDescriptionPrefix, StringComparison.OrdinalIgnoreCase)))
+        if (replace && originals.Any(FirewallPackageScope.HasScope))
             throw new NotSupportedException(FirewallRuleCreationMapper.PackageScopeUnavailable);
         var receipts = new HashSet<FirewallRuleSnapshot>();
         bool wildWritten = false;

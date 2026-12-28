@@ -241,8 +241,27 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
 
                 if (rulesCollection.Item(ruleName) is INetFwRule2 rule)
                 {
-                    rule.Enabled = isEnabled;
-                    Marshal.ReleaseComObject(rule);
+                    try
+                    {
+                        if (isEnabled)
+                        {
+                            bool canEnable;
+                            try { canEnable = WindowsFirewallRuleQueryBackend.CanEnableRule(rule); }
+                            catch (COMException ex)
+                            {
+                                throw new InvalidOperationException("Could not verify the package scope of the rule.", ex);
+                            }
+
+                            if (!canEnable)
+                                throw new InvalidOperationException(FirewallRuleCreationMapper.PackageScopeUnavailable);
+                        }
+
+                        rule.Enabled = isEnabled;
+                    }
+                    finally
+                    {
+                        Marshal.ReleaseComObject(rule);
+                    }
                 }
             }
             catch (FileNotFoundException)

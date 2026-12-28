@@ -99,6 +99,13 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
 
                 if (!rule.Enabled)
                 {
+                    if (!CanEnableRule(rule))
+                    {
+                        failures.Add(new FirewallRuleOperationFailure(SafeRuleName(rule),
+                            new InvalidOperationException(FirewallRuleCreationMapper.PackageScopeUnavailable)));
+                        return;
+                    }
+
                     rule.Enabled = true;
                     enabledCount++;
                 }
@@ -178,6 +185,13 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
                     {
                         if (rule.Enabled != isEnabled)
                         {
+                            if (isEnabled && !CanEnableRule(rule))
+                            {
+                                failures.Add(new FirewallRuleOperationFailure(SafeRuleName(rule),
+                                    new InvalidOperationException(FirewallRuleCreationMapper.PackageScopeUnavailable)));
+                                continue;
+                            }
+
                             rule.Enabled = isEnabled;
                             changedCount++;
                         }
@@ -270,6 +284,9 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
             ReleaseQuietly(firewallPolicy);
         }
     }
+
+    internal static bool CanEnableRule(INetFwRule2 rule) =>
+        FirewallPackageScope.CanEnable(rule.Description, () => (rule as INetFwRule3)?.LocalAppPackageId);
 
     internal static FirewallRuleSnapshot CreateSnapshot(INetFwRule2 rule)
         => new(

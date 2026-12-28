@@ -394,6 +394,32 @@ namespace MinimalFirewall
             }
         }
 
+        private bool VerifyUnscopedMutationTargets(Func<FirewallRuleSnapshot, bool> matches)
+        {
+            try
+            {
+                var snapshot = _ruleQueryBackend.GetAllRuleSnapshots();
+                if (!snapshot.Succeeded || snapshot.Value == null || snapshot.RuleFailures.Count != 0)
+                {
+                    LogQueryFailure(snapshot, "Cannot verify complete firewall rule targets. No rules changed.");
+                    LogRuleFailures(snapshot, "Cannot verify firewall rule target");
+                    return false;
+                }
+
+                FirewallPackageScope.RefuseConflictingTargets(snapshot.Value, matches);
+                return true;
+            }
+            catch (NotSupportedException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                activityLogger.LogException("Cannot verify complete firewall rule targets. No rules changed.", ex);
+                return false;
+            }
+        }
+
         private void FindAndQueueDeleteForGeneralBlockRule(string appPath)
         {
             string normalizedAppPath = PathResolver.NormalizePath(appPath);
@@ -447,6 +473,10 @@ namespace MinimalFirewall
             if (appPaths == null) return;
 
             var normalizedAppPaths = appPaths.Select(PathResolver.NormalizePath).Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (normalizedAppPaths.Count == 0) return;
+            if (!VerifyUnscopedMutationTargets(r => normalizedAppPaths.Contains(
+                    PathResolver.NormalizePath(r.ApplicationName), StringComparer.OrdinalIgnoreCase)))
+                return;
             if (action.StartsWith("Allow", StringComparison.OrdinalIgnoreCase))
             {
                 try
@@ -572,6 +602,10 @@ namespace MinimalFirewall
             {
                 return;
             }
+
+            if (!VerifyUnscopedMutationTargets(r => string.Equals(r.ServiceName, serviceName,
+                    StringComparison.OrdinalIgnoreCase)))
+                return;
 
             // DeleteConflictingServiceRules deletes the matched rules itself.
             if (parsedDirection.HasFlag(Directions.Incoming))
@@ -1850,6 +1884,9 @@ namespace MinimalFirewall
 
             if (vm.Status == "Allow" && !string.IsNullOrWhiteSpace(vm.ApplicationName))
             {
+                if (!VerifyUnscopedMutationTargets(r => string.Equals(PathResolver.NormalizePath(r.ApplicationName),
+                        vm.ApplicationName, StringComparison.OrdinalIgnoreCase)))
+                    return;
                 FindAndQueueDeleteForGeneralBlockRule(vm.ApplicationName);
             }
 

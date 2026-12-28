@@ -72,6 +72,13 @@ public sealed class BlockedConnectionRuleMatcherTests
     }
 
     [Fact]
+    public void PackageSpecificRuleCannotBeProvenByExecutablePathAlone()
+    {
+        var scoped = Rule(r => r.LocalAppPackageId = "S-1-15-2-123");
+        Assert.Equal(MfwRuleStatus.None, Evaluate(Event(), rules: [scoped]));
+    }
+
+    [Fact]
     public void MatchingBlockRule_WinsOverAllowRule()
     {
         var block = Rule(r => r.Status = "Block");

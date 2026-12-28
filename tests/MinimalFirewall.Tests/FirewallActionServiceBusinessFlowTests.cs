@@ -66,6 +66,40 @@ public sealed class FirewallActionServiceBusinessFlowTests
         Assert.Empty(backend.Rules);
     }
 
+    [Theory]
+    [InlineData("Allow (All)")]
+    [InlineData("Block (All)")]
+    public void ApplyApplicationRuleChange_RefusesNativePackageRuleBeforeMutation(string action)
+    {
+        var backend = new InMemoryFirewallBackend();
+        const string path = @"C:\Program Files\WindowsApps\Contoso.Apppp.exe";
+        var old = new FirewallRuleSnapshot("Scoped", "", false, (int)Directions.Outgoing, false, 256,
+            path, "", "*", "*", "*", "*", int.MaxValue, MFWConstants.MainRuleGroup, "All", "", "S-1-15-2-1");
+        backend.Seed(old);
+        using var service = CreateService(backend);
+
+        Assert.Throws<NotSupportedException>(() => service.ApplyApplicationRuleChange([path], action));
+        Assert.Equal(old, Assert.Single(backend.Rules));
+        Assert.Empty(backend.Operations);
+    }
+
+    [Fact]
+    public void CreateAdvancedRule_RefusesOrdinaryAllowThatWouldDeletePackageRule()
+    {
+        var backend = new InMemoryFirewallBackend();
+        const string path = @"C:\Program Files\WindowsApps\Contoso.Apppp.exe";
+        var old = new FirewallRuleSnapshot("Scoped", "", false, (int)Directions.Outgoing, false, 256,
+            path, "", "*", "*", "*", "*", int.MaxValue, MFWConstants.MainRuleGroup, "All", "", "S-1-15-2-1");
+        backend.Seed(old);
+        using var service = CreateService(backend);
+        Assert.Throws<NotSupportedException>(() => service.CreateAdvancedRule(new AdvancedRuleViewModel
+        {
+            Name = "New allow", Status = "Allow", ApplicationName = path, Direction = Directions.Outgoing, Protocol = 256
+        }, "All", ""));
+        Assert.Equal(old, Assert.Single(backend.Rules));
+        Assert.Empty(backend.Operations);
+    }
+
     [Fact]
     public void DeleteAdvancedRules_WhenRuleExists_RemovesViaBackend()
     {

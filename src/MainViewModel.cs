@@ -813,6 +813,9 @@ namespace MinimalFirewall
                 return;
             }
 
+            if (item.UnderlyingRules.Any(FirewallRuleCreationMapper.HasPackageScope))
+                return;
+
             switch (firstRule.Type)
             {
                 case RuleType.Program:

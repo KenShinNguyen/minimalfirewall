@@ -158,8 +158,7 @@ public sealed class ApplicationRuleReplacementService
         }
 
         var originals = GetRulesFor(path, directions);
-        if (originals.Any(r => !string.IsNullOrWhiteSpace(r.LocalAppPackageId) ||
-                r.Description.StartsWith(MFWConstants.UwpDescriptionPrefix, StringComparison.OrdinalIgnoreCase)))
+        if (originals.Any(FirewallPackageScope.HasScope))
             throw new NotSupportedException(FirewallRuleCreationMapper.PackageScopeUnavailable);
         RequireNames(originals);
 

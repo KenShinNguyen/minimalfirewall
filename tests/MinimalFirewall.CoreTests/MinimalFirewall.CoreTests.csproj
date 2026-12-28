@@ -48,6 +48,7 @@
     <Compile Include="../../src/FirewallOutboundAction.cs" Link="src/FirewallOutboundAction.cs" />
     <Compile Include="../../src/FirewallPolicyOperationResult.cs" Link="src/FirewallPolicyOperationResult.cs" />
     <Compile Include="../../src/FirewallPolicyResult.cs" Link="src/FirewallPolicyResult.cs" />
+    <Compile Include="../../src/FirewallPackageScope.cs" Link="src/FirewallPackageScope.cs" />
     <Compile Include="../../src/FirewallRuleSnapshot.cs" Link="src/FirewallRuleSnapshot.cs" />
     <Compile Include="../../src/IAppLogger.cs" Link="src/IAppLogger.cs" />
     <Compile Include="../../src/IFirewallPolicyAdminBackend.cs" Link="src/IFirewallPolicyAdminBackend.cs" />
@@ -79,6 +80,7 @@
     <Compile Include="../MinimalFirewall.Tests/AppLogReportTests.cs" Link="Tests/AppLogReportTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/DuplicateRuleCleanupTests.cs" Link="Tests/DuplicateRuleCleanupTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/FirewallConfigTransferCoordinatorTests.cs" Link="Tests/FirewallConfigTransferCoordinatorTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/FirewallPackageScopeTests.cs" Link="Tests/FirewallPackageScopeTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/FirewallRuleUpdateBoundaryTests.cs" Link="Tests/FirewallRuleUpdateBoundaryTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/FirewallRollbackVerificationTests.cs" Link="Tests/FirewallRollbackVerificationTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/LatestRequestGateTests.cs" Link="Tests/LatestRequestGateTests.cs" />
