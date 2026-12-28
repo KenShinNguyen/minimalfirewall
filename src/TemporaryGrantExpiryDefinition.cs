@@ -25,18 +25,96 @@ internal static class TemporaryGrantExpiryDefinition
             Guid.TryParseExact(name.AsSpan(start + 2, name.Length - start - 3), "N", out id) &&
             description == Marker(id);
     }
+    internal static bool IsOwnedRule(FirewallRuleSnapshot rule)
+        => rule.IsAllow && rule.Grouping == MFWConstants.MainRuleGroup &&
+           rule.LocalAppPackageId.Length == 0 &&
+           rule.Name.StartsWith(RulePrefix, StringComparison.Ordinal) &&
+           (HasMatchingIdentity(rule.Name, rule.Description) ||
+            TryGetLegacyIdentity(rule, out _, out _, out _));
+
+    // Recognize only the exact names and native shape emitted by the previous
+    // app/service/endpoint/allow-all creation paths. "Temp Allow" alone is not ownership.
+    private static bool TryGetLegacyIdentity(FirewallRuleSnapshot rule, out int offset, out int length,
+        out string format)
+    {
+        offset = length = 0;
+        format = "D";
+        if (!rule.IsAllow || rule.Grouping != MFWConstants.MainRuleGroup ||
+            rule.LocalAppPackageId.Length != 0 || !rule.Name.StartsWith(RulePrefix, StringComparison.Ordinal))
+            return false;
+
+        if (rule.Direction is not (1 or 2)) return false;
+        string direction = rule.Direction == 1 ? "In" : "Out";
+        string prefix;
+        string suffix = "";
+
+        if (rule.Description == "Temporarily allows all outbound traffic.")
+        {
+            if (rule.Direction != 2 || rule.Protocol != 256 ||
+                rule.ApplicationName.Length != 0 || rule.ServiceName.Length != 0 ||
+                rule.LocalAddresses != "*" || rule.RemoteAddresses != "*")
+                return false;
+            prefix = AllowAllRulePrefix;
+            format = "N";
+        }
+        else if (rule.Description == "Temporarily allowed by Minimal Firewall.")
+        {
+            if (rule.ApplicationName.Length == 0 || rule.ServiceName.Length != 0 || rule.Protocol != 256)
+                return false;
+            // Legacy app display names used the executable basename and incoming/outgoing
+            // connection direction; accept the earlier inbound/outbound spelling as well.
+            string appName = Path.GetFileNameWithoutExtension(rule.ApplicationName.Replace('\\', '/'));
+            if (appName.Length == 0) return false;
+            prefix = RulePrefix + appName + (rule.Direction == 1 ? " - Incoming - " : " - Outgoing - ");
+            if (!rule.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                prefix = RulePrefix + appName + " - " + direction + "bound - ";
+        }
+        else if (rule.Description == "Limited to one remote address because the Windows service was unknown.")
+        {
+            if (rule.ServiceName.Length != 0 ||
+                !Path.GetFileName(rule.ApplicationName.Replace('\\', '/')).Equals("svchost.exe", StringComparison.OrdinalIgnoreCase) ||
+                rule.RemoteAddresses.Length == 0 || rule.RemoteAddresses == "*")
+                return false;
+            prefix = RulePrefix + "svchost - " + direction + " - ";
+        }
+        else if (rule.Description.Length == 0 && rule.ServiceName.Length > 0)
+        {
+            if (rule.Protocol is not (6 or 17)) return false;
+            prefix = RulePrefix + rule.ServiceName + " - " + direction + " - ";
+            suffix = rule.Protocol == 6 ? " - TCP" : " - UDP";
+        }
+        else
+        {
+            return false;
+        }
+
+        if (!rule.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+            !rule.Name.EndsWith(suffix, StringComparison.Ordinal))
+            return false;
+        offset = prefix.Length;
+        length = rule.Name.Length - offset - suffix.Length;
+        return length == (format == "N" ? 32 : 36) &&
+               Guid.TryParseExact(rule.Name.AsSpan(offset, length), format, out _);
+    }
+
     // Exact COM deletion renames a rule before deleting it. Keep the grant's
     // identity recognizable even if the process crashes between those calls.
     internal static (string Name, bool IsTemporaryGrant) DeletionTransactionIdentity(
         FirewallRuleSnapshot rule, Guid transactionId)
     {
-        if (rule.IsAllow && rule.Grouping == MFWConstants.MainRuleGroup &&
-            rule.Name.StartsWith(RulePrefix, StringComparison.Ordinal) &&
-            TryGetIdentity(rule.Name, rule.Description, out Guid grantId))
+        if (IsOwnedRule(rule) && TryGetIdentity(rule.Name, rule.Description, out Guid grantId))
         {
             string prefix = rule.Name.StartsWith(AllowAllRulePrefix, StringComparison.Ordinal)
                 ? AllowAllRulePrefix : RulePrefix;
             return ($"{prefix}Delete-{transactionId:N}{NameSuffix(grantId)}", true);
+        }
+
+        if (TryGetLegacyIdentity(rule, out int offset, out int length, out string format))
+        {
+            // The pre-scheduler rules still use their original rollback behavior. If
+            // the process dies while renamed, startup recognizes the replacement GUID
+            // in exactly the old name shape and treats it as an untracked orphan.
+            return (rule.Name[..offset] + transactionId.ToString(format) + rule.Name[(offset + length)..], false);
         }
 
         return ($"MFW-Delete-{transactionId:N}", false);

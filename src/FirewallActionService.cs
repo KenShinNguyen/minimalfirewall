@@ -173,17 +173,7 @@ namespace MinimalFirewall
         internal const string TemporaryAllowAllRulePrefix = TemporaryGrantExpiryDefinition.AllowAllRulePrefix;
 
         private static bool IsOwnedTemporaryRule(FirewallRuleSnapshot rule, string? marker = null)
-            => rule.IsAllow &&
-               rule.Name.StartsWith(TemporaryRulePrefix, StringComparison.OrdinalIgnoreCase) &&
-               (rule.Grouping == MFWConstants.MainRuleGroup || rule.Grouping == "Minimal Firewall") &&
-               (marker == null || rule.Description == marker) &&
-               (TemporaryGrantExpiryDefinition.HasMatchingIdentity(rule.Name, rule.Description) ||
-                // Compatibility for pre-task rules with the old, non-bracketed names.
-                (!rule.Name.EndsWith(']') &&
-                 (rule.Description == "Temporarily allowed by Minimal Firewall." ||
-                  rule.Description == "Temporarily allows all outbound traffic." ||
-                  rule.Description == "Limited to one remote address because the Windows service was unknown." ||
-                  (rule.Description.Length == 0 && rule.ServiceName.Length > 0))));
+            => (marker == null || rule.Description == marker) && TemporaryGrantExpiryDefinition.IsOwnedRule(rule);
 
         // The tracking file and display names are not authority to delete an unrelated Windows rule.
         private FirewallRuleLifecycleOperationResult DeleteOwnedTemporaryRules(IReadOnlyCollection<string> names, string? marker = null)
@@ -250,10 +240,8 @@ namespace MinimalFirewall
             }
 
             var orphans = query.Value
+                .Where(rule => IsOwnedTemporaryRule(rule) && !_temporaryRuleManager.IsTracked(rule.Name))
                 .Select(rule => rule.Name)
-                .Where(name => !string.IsNullOrEmpty(name) &&
-                               name.StartsWith(TemporaryRulePrefix, StringComparison.OrdinalIgnoreCase) &&
-                               !_temporaryRuleManager.IsTracked(name))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (orphans.Count == 0)

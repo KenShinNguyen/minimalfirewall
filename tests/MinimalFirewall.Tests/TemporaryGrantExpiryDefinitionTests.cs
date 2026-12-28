@@ -77,4 +77,59 @@ public sealed class TemporaryGrantExpiryDefinitionTests
             Assert.False(TemporaryGrantExpiryDefinition.HasMatchingIdentity(transaction.Name, description));
         }
     }
+
+    [Fact]
+    public void LegacyRecovery_MatchesOnlyOriginalShapesAndTransactionNamesRemainRecognizable()
+    {
+        Guid originalId = Guid.NewGuid();
+        string prefix = TemporaryGrantExpiryDefinition.RulePrefix;
+        var app = new FirewallRuleSnapshot($"{prefix}test - Outgoing - {originalId:D}",
+            "Temporarily allowed by Minimal Firewall.", true, 2, true, 256,
+            @"C:\Apps\test.exe", "", "*", "*", "*", "*", int.MaxValue,
+            MFWConstants.MainRuleGroup, "All", "");
+        var service = app with
+        {
+            Name = $"{prefix}Dnscache - Out - {originalId:D} - UDP",
+            Description = "", ServiceName = "Dnscache", Protocol = 17,
+            ApplicationName = @"C:\Windows\System32\svchost.exe"
+        };
+        var endpoint = service with
+        {
+            Name = $"{prefix}svchost - Out - {originalId:D}",
+            Description = "Limited to one remote address because the Windows service was unknown.",
+            ServiceName = "", RemoteAddresses = "192.0.2.7"
+        };
+        var allowAll = app with
+        {
+            Name = TemporaryGrantExpiryDefinition.AllowAllRulePrefix + originalId.ToString("N"),
+            Description = "Temporarily allows all outbound traffic.", ApplicationName = ""
+        };
+        foreach (var legacy in new[] { app, service, endpoint, allowAll })
+        {
+            Assert.True(TemporaryGrantExpiryDefinition.IsOwnedRule(legacy));
+            var renamed = TemporaryGrantExpiryDefinition.DeletionTransactionIdentity(legacy, Guid.NewGuid());
+            Assert.NotEqual(legacy.Name, renamed.Name);
+            Assert.False(renamed.IsTemporaryGrant); // Keep legacy rollback; no independent task existed.
+            Assert.True(TemporaryGrantExpiryDefinition.IsOwnedRule(legacy with { Name = renamed.Name }));
+        }
+
+        foreach (var unrelated in new[]
+        {
+            app with { Name = prefix + "not-a-guid" },
+            app with { Name = $"{prefix}other - Outgoing - {originalId:D}" },
+            app with { Name = $"{prefix}test - Incoming - {originalId:D}" },
+            app with { Grouping = "other" },
+            app with { IsAllow = false },
+            app with { LocalAppPackageId = "S-1-15-2-1" },
+            service with { Name = $"{prefix}OtherSvc - Out - {originalId:D} - UDP" },
+            service with { Protocol = 6 },
+            endpoint with { RemoteAddresses = "*" },
+            allowAll with { ApplicationName = app.ApplicationName },
+            allowAll with { Direction = 1 }
+        })
+        {
+            Assert.False(TemporaryGrantExpiryDefinition.IsOwnedRule(unrelated));
+            Assert.StartsWith("MFW-Delete-", TemporaryGrantExpiryDefinition.DeletionTransactionIdentity(unrelated, Guid.NewGuid()).Name);
+        }
+    }
 }

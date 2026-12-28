@@ -25,8 +25,8 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
     public void Startup_RemovesTemporaryRulesWithoutARecord()
     {
         var backend = new InMemoryFirewallBackend();
-        const string orphan = "MFW - Temp Allow - app - Outbound - 1111";
-        const string tracked = "MFW - Temp Allow - app - Outbound - 2222";
+        const string orphan = "MFW - Temp Allow - app - Outgoing - 11111111-1111-4111-8111-111111111111";
+        const string tracked = "MFW - Temp Allow - app - Outgoing - 22222222-2222-4222-8222-222222222222";
         const string regular = "Allow app - MFW";
         backend.Seed(Rule(orphan), Rule(tracked), Rule(regular));
 
@@ -50,7 +50,8 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
         string path = Path.Combine(_directory, "temporary_rules.json");
         File.WriteAllText(path, "{ corrupt");
         var backend = new InMemoryFirewallBackend();
-        backend.Seed(Rule("MFW - Temp Allow - a - Outbound - 1"), Rule("MFW - Temp Allow - b - Inbound - 2"));
+        backend.Seed(Rule("MFW - Temp Allow - app - Outgoing - 11111111-1111-4111-8111-111111111111"),
+            Rule("MFW - Temp Allow - app - Incoming - 22222222-2222-4222-8222-222222222222") with { Direction = (int)Directions.Incoming });
 
         using var service = CreateService(backend);
         service.TemporaryRuleStore = new TemporaryRuleManager(path);
@@ -120,7 +121,7 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
     [Fact]
     public async Task Startup_WhenAnExpiredRuleCannotBeDeleted_TriesAgain()
     {
-        const string name = "MFW - Temp Allow - app - Outbound - 6666";
+        const string name = "MFW - Temp Allow - app - Outgoing - 66666666-6666-4666-8666-666666666666";
         var backend = new InMemoryFirewallBackend { FailExactDeletion = true };
         backend.Seed(Rule(name));
         using var service = CreateService(backend);
@@ -139,19 +140,21 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
     [Fact]
     public void Startup_DoesNotDeleteUnrelatedRulesWithTheSameDisplayNameOrFromAStaleRecord()
     {
-        const string shared = "MFW - Temp Allow - app - Outbound - 5555";
+        const string shared = "MFW - Temp Allow - app - Outgoing - 55555555-5555-4555-8555-555555555555";
         var backend = new InMemoryFirewallBackend();
         var blocked = Rule(shared) with { IsAllow = false };
         var foreign = Rule(shared) with { Grouping = "Unrelated application" };
         var normal = Rule("Corporate policy");
-        backend.Seed(Rule(shared), blocked, foreign, normal);
+        var nativePackage = Rule(shared) with { LocalAppPackageId = "S-1-15-2-1" };
+        var prefixOnly = Rule("MFW - Temp Allow - app - Outgoing - not-a-guid");
+        backend.Seed(Rule(shared), blocked, foreign, normal, nativePackage, prefixOnly);
         using var service = CreateService(backend);
         service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "store.json"));
         service.TemporaryRuleStore.Add(normal.Name, DateTime.UtcNow.AddHours(-1));
 
         service.CleanupTemporaryRulesOnStartup();
 
-        Assert.Equal(new[] { blocked, foreign, normal }, backend.Rules);
+        Assert.Equal(new[] { blocked, foreign, normal, nativePackage, prefixOnly }, backend.Rules);
     }
 
     [Theory]
@@ -222,7 +225,7 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
 
     private static FirewallRuleSnapshot Rule(string name) =>
         new(name, "Temporarily allowed by Minimal Firewall.", true, (int)Directions.Outgoing, true, 256,
-            @"C:\app.exe", "", "*", "*", "*", "*", 0x7FFFFFFF, "Minimal Firewall", "All", "");
+            @"C:\app.exe", "", "*", "*", "*", "*", 0x7FFFFFFF, MFWConstants.MainRuleGroup, "All", "");
 
     private static FirewallActionsService CreateService(InMemoryFirewallBackend backend)
         => new QuietFirewallActionsService(backend) { ArmTemporaryExpiry = (_, _, write) => write() };
