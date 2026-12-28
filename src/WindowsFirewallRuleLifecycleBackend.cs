@@ -241,8 +241,27 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
 
                 if (rulesCollection.Item(ruleName) is INetFwRule2 rule)
                 {
-                    rule.Enabled = isEnabled;
-                    Marshal.ReleaseComObject(rule);
+                    try
+                    {
+                        if (isEnabled)
+                        {
+                            bool canEnable;
+                            try { canEnable = WindowsFirewallRuleQueryBackend.CanEnableRule(rule); }
+                            catch (COMException ex)
+                            {
+                                throw new InvalidOperationException("Could not verify the package scope of the rule.", ex);
+                            }
+
+                            if (!canEnable)
+                                throw new InvalidOperationException(FirewallRuleCreationMapper.PackageScopeUnavailable);
+                        }
+
+                        rule.Enabled = isEnabled;
+                    }
+                    finally
+                    {
+                        Marshal.ReleaseComObject(rule);
+                    }
                 }
             }
             catch (FileNotFoundException)
@@ -367,7 +386,7 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
         }
 
         var remaining = new List<FirewallRuleSnapshot>(snapshots);
-        var targets = new List<(INetFwRule2 Rule, string OriginalName, string TransactionName)>();
+        var targets = new List<(INetFwRule2 Rule, string OriginalName, string TransactionName, bool IsTemporaryGrant)>();
         INetFwPolicy2 firewallPolicy = GetLocalPolicy();
         INetFwRules? comRules = null;
 
@@ -384,7 +403,8 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
                     if (index >= 0)
                     {
                         remaining.RemoveAt(index);
-                        targets.Add((rule, live.Name, $"MFW-Delete-{Guid.NewGuid():N}"));
+                        var transaction = TemporaryGrantExpiryDefinition.DeletionTransactionIdentity(live, Guid.NewGuid());
+                        targets.Add((rule, live.Name, transaction.Name, transaction.IsTemporaryGrant));
                         keep = true;
                     }
                 }
@@ -404,7 +424,7 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
                     "Refresh the rule list and try again.");
             }
 
-            var renamed = new List<(INetFwRule2 Rule, string OriginalName, string TransactionName)>();
+            var renamed = new List<(INetFwRule2 Rule, string OriginalName, string TransactionName, bool IsTemporaryGrant)>();
             try
             {
                 foreach (var target in targets)
@@ -417,6 +437,7 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
             {
                 foreach (var target in renamed)
                 {
+                    if (target.IsTemporaryGrant) continue; // Keep the scheduled cleanup identity; never revive a removed allowance.
                     try { target.Rule.Name = target.OriginalName; }
                     catch (COMException ex) { AppLog.Report($"[ERROR] DeleteExactRules: could not restore name '{target.OriginalName}': {ex.Message}"); }
                 }
@@ -440,6 +461,9 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
                 var failures = new List<string>();
                 foreach (var target in targets)
                 {
+                    // The scheduled cleanup may already have removed this allowance.
+                    // Do not re-add it or mutate a now-expired rule during rollback.
+                    if (target.IsTemporaryGrant) continue;
                     try
                     {
                         target.Rule.Name = target.OriginalName;

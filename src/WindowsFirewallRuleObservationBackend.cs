@@ -167,26 +167,7 @@ public sealed class WindowsFirewallRuleObservationBackend : IFirewallRuleObserva
 
     private static AdvancedRuleViewModel CreateViewModel(INetFwRule2 rule)
     {
-        var vm = FirewallDataService.CreateAdvancedRuleViewModel(WindowsFirewallRuleQueryBackend.CreateSnapshot(rule));
-        vm.LocalAppPackageId = ReadPackageId(rule);
-        return vm;
-    }
-
-    /// <summary>The AppContainer SID a rule is limited to (INetFwRule3, Windows 8+), or empty.</summary>
-    private static string ReadPackageId(INetFwRule2 rule)
-    {
-        try
-        {
-            return rule is INetFwRule3 rule3 ? rule3.LocalAppPackageId ?? string.Empty : string.Empty;
-        }
-        catch (COMException)
-        {
-            return string.Empty;
-        }
-        catch (InvalidCastException)
-        {
-            return string.Empty;
-        }
+        return FirewallDataService.CreateAdvancedRuleViewModel(WindowsFirewallRuleQueryBackend.CreateSnapshot(rule));
     }
 
     private static bool IsMfwRule(string? grouping)

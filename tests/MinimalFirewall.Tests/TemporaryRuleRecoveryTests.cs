@@ -25,8 +25,8 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
     public void Startup_RemovesTemporaryRulesWithoutARecord()
     {
         var backend = new InMemoryFirewallBackend();
-        const string orphan = "MFW - Temp Allow - app - Outbound - 1111";
-        const string tracked = "MFW - Temp Allow - app - Outbound - 2222";
+        const string orphan = "MFW - Temp Allow - app - Outgoing - 11111111-1111-4111-8111-111111111111";
+        const string tracked = "MFW - Temp Allow - app - Outgoing - 22222222-2222-4222-8222-222222222222";
         const string regular = "Allow app - MFW";
         backend.Seed(Rule(orphan), Rule(tracked), Rule(regular));
 
@@ -50,7 +50,8 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
         string path = Path.Combine(_directory, "temporary_rules.json");
         File.WriteAllText(path, "{ corrupt");
         var backend = new InMemoryFirewallBackend();
-        backend.Seed(Rule("MFW - Temp Allow - a - Outbound - 1"), Rule("MFW - Temp Allow - b - Inbound - 2"));
+        backend.Seed(Rule("MFW - Temp Allow - app - Outgoing - 11111111-1111-4111-8111-111111111111"),
+            Rule("MFW - Temp Allow - app - Incoming - 22222222-2222-4222-8222-222222222222") with { Direction = (int)Directions.Incoming });
 
         using var service = CreateService(backend);
         service.TemporaryRuleStore = new TemporaryRuleManager(path);
@@ -74,11 +75,11 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
     {
         const string name = "MFW - Temp Allow - app - Outbound - 3333";
         var backend = new InMemoryFirewallBackend();
-        backend.Seed(Rule(name));
         using var service = CreateService(backend);
         service.TemporaryRuleStore = UnwritableStore();
 
-        Assert.False(service.TrackTemporaryRuleOrRollBack(name, DateTime.UtcNow.AddMinutes(5), TimeSpan.FromMinutes(5)));
+        Assert.Throws<InvalidOperationException>(() => service.GrantTemporaryRules(TimeSpan.FromMinutes(5),
+            [(name, (actual, marker) => backend.Seed(Rule(actual) with { Description = marker }))]));
 
         Assert.Empty(backend.Rules);
     }
@@ -88,33 +89,31 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
     {
         const string name = "MFW - Temp Allow - app - Outbound - 4444";
         var backend = new InMemoryFirewallBackend();
-        backend.Seed(Rule(name));
         using var service = CreateService(backend);
         service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "temporary_rules.json"));
 
-        Assert.True(service.TrackTemporaryRuleOrRollBack(name, DateTime.UtcNow.AddHours(1), TimeSpan.FromHours(1)));
+        service.GrantTemporaryRules(TimeSpan.FromHours(1), [(name, (actual, marker) => backend.Seed(Rule(actual) with { Description = marker }))]);
 
-        Assert.Single(backend.Rules);
-        Assert.True(service.TemporaryRuleStore.IsTracked(name));
+        string actualName = Assert.Single(backend.Rules).Name;
+        Assert.True(service.TemporaryRuleStore.IsTracked(actualName));
     }
 
     [Fact]
     public async Task Expiry_WhenWindowsRefusesTheDeletion_TriesAgain()
     {
         const string name = "MFW - Temp Allow - app - Outbound - 5555";
-        var backend = new InMemoryFirewallBackend { FailMutations = true };
-        backend.Seed(Rule(name));
+        var backend = new InMemoryFirewallBackend { FailExactDeletion = true };
         using var service = CreateService(backend);
         service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "temporary_rules.json"));
         service.TemporaryRuleRetryDelay = TimeSpan.FromMilliseconds(200);
 
-        Assert.True(service.TrackTemporaryRuleOrRollBack(name, DateTime.UtcNow, TimeSpan.Zero));
-        await Task.Delay(100, TestContext.Current.CancellationToken);
-        Assert.Single(backend.Rules);
-        Assert.True(service.TemporaryRuleStore.IsTracked(name));
+        service.GrantTemporaryRules(TimeSpan.FromMilliseconds(150), [(name, (actual, marker) => backend.Seed(Rule(actual) with { Description = marker }))]);
+        await WaitUntilAsync(() => backend.Operations.Contains("DeleteExact"));
+        string actualName = Assert.Single(backend.Rules).Name;
+        Assert.True(service.TemporaryRuleStore.IsTracked(actualName));
 
-        backend.FailMutations = false;
-        await WaitUntilAsync(() => !service.TemporaryRuleStore.IsTracked(name));
+        backend.FailExactDeletion = false;
+        await WaitUntilAsync(() => !service.TemporaryRuleStore.IsTracked(actualName));
 
         Assert.Empty(backend.Rules);
     }
@@ -122,8 +121,8 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
     [Fact]
     public async Task Startup_WhenAnExpiredRuleCannotBeDeleted_TriesAgain()
     {
-        const string name = "MFW - Temp Allow - app - Outbound - 6666";
-        var backend = new InMemoryFirewallBackend { FailMutations = true };
+        const string name = "MFW - Temp Allow - app - Outgoing - 66666666-6666-4666-8666-666666666666";
+        var backend = new InMemoryFirewallBackend { FailExactDeletion = true };
         backend.Seed(Rule(name));
         using var service = CreateService(backend);
         service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "temporary_rules.json"));
@@ -132,10 +131,78 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
 
         service.CleanupTemporaryRulesOnStartup();
         Assert.Single(backend.Rules);
-        backend.FailMutations = false;
+        backend.FailExactDeletion = false;
         await WaitUntilAsync(() => !service.TemporaryRuleStore.IsTracked(name));
 
         Assert.Empty(backend.Rules);
+    }
+
+    [Fact]
+    public void Startup_DoesNotDeleteUnrelatedRulesWithTheSameDisplayNameOrFromAStaleRecord()
+    {
+        const string shared = "MFW - Temp Allow - app - Outgoing - 55555555-5555-4555-8555-555555555555";
+        var backend = new InMemoryFirewallBackend();
+        var blocked = Rule(shared) with { IsAllow = false };
+        var foreign = Rule(shared) with { Grouping = "Unrelated application" };
+        var normal = Rule("Corporate policy");
+        var nativePackage = Rule(shared) with { LocalAppPackageId = "S-1-15-2-1" };
+        var prefixOnly = Rule("MFW - Temp Allow - app - Outgoing - not-a-guid");
+        backend.Seed(Rule(shared), blocked, foreign, normal, nativePackage, prefixOnly);
+        using var service = CreateService(backend);
+        service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "store.json"));
+        service.TemporaryRuleStore.Add(normal.Name, DateTime.UtcNow.AddHours(-1));
+
+        service.CleanupTemporaryRulesOnStartup();
+
+        Assert.Equal(new[] { blocked, foreign, normal, nativePackage, prefixOnly }, backend.Rules);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AllowAllReplacement_WhenOldGrantCannotBeRemovedOrVerified_DoesNotArmOrCreate(bool readbackFailure)
+    {
+        Guid grantId = Guid.NewGuid();
+        var previous = Rule(TemporaryGrantExpiryDefinition.AllowAllRulePrefix + "Outbound" +
+            TemporaryGrantExpiryDefinition.NameSuffix(grantId)) with
+        {
+            Grouping = MFWConstants.MainRuleGroup,
+            Description = TemporaryGrantExpiryDefinition.Marker(grantId)
+        };
+        var backend = new InMemoryFirewallBackend
+        {
+            FailExactDeletion = !readbackFailure,
+            FailReadAfterDeletion = readbackFailure
+        };
+        backend.Seed(previous);
+        using var service = CreateService(backend);
+        service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "allowall.json"));
+        Assert.True(service.TemporaryRuleStore.Add(previous.Name, DateTime.UtcNow.AddMinutes(5)));
+        int armed = 0;
+        service.ArmTemporaryExpiry = (_, _, write) => { armed++; write(); };
+
+        Assert.False(service.CreateTemporaryAllowAllOutbound(TimeSpan.FromMinutes(5)));
+        Assert.Equal(0, armed);
+        Assert.DoesNotContain(backend.Operations, operation => operation.StartsWith("CreateRule:", StringComparison.Ordinal));
+        Assert.True(service.TemporaryRuleStore.IsTracked(previous.Name));
+        if (!readbackFailure) Assert.Contains(previous, backend.Rules);
+    }
+
+    [Fact]
+    public void AllowAllReplacement_WhenInventoryIsIncomplete_RefusesToArm()
+    {
+        var backend = new InMemoryFirewallBackend
+        {
+            SnapshotFailures = [new FirewallRuleOperationFailure("unknown", new InvalidOperationException("Unreadable rule"))]
+        };
+        using var service = CreateService(backend);
+        service.TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "allowall.json"));
+        int armed = 0;
+        service.ArmTemporaryExpiry = (_, _, write) => { armed++; write(); };
+
+        Assert.False(service.CreateTemporaryAllowAllOutbound(TimeSpan.FromMinutes(5)));
+        Assert.Equal(0, armed);
+        Assert.Empty(backend.Operations);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
@@ -158,10 +225,13 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
 
     private static FirewallRuleSnapshot Rule(string name) =>
         new(name, "Temporarily allowed by Minimal Firewall.", true, (int)Directions.Outgoing, true, 256,
-            @"C:\app.exe", "", "*", "*", "*", "*", 0x7FFFFFFF, "Minimal Firewall", "All", "");
+            @"C:\app.exe", "", "*", "*", "*", "*", 0x7FFFFFFF, MFWConstants.MainRuleGroup, "All", "");
 
     private static FirewallActionsService CreateService(InMemoryFirewallBackend backend)
-        => new(
+        => new QuietFirewallActionsService(backend) { ArmTemporaryExpiry = (_, _, write) => write() };
+
+    private sealed class QuietFirewallActionsService(InMemoryFirewallBackend backend)
+        : FirewallActionsService(
             new UserActivityLogger(),
             null!,
             null!,
@@ -176,5 +246,8 @@ public sealed class TemporaryRuleRecoveryTests : IDisposable
             backend,
             backend,
             backend,
-            backend);
+            backend)
+    {
+        protected override void ShowAllowAllMessage(string text) { }
+    }
 }

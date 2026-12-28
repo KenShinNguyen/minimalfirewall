@@ -50,6 +50,7 @@ internal sealed class VerifiedRuleImport(IFirewallRuleQueryBackend query, IFirew
         var definitions = new List<FirewallRuleCreationDefinition>();
         foreach (var rule in data.AdvancedRules)
         {
+            if (TemporaryGrantGuard.IsReserved(rule)) throw new InvalidDataException(TemporaryGrantGuard.Message);
             if (Protected(rule.Name)) throw new InvalidDataException($"Protected rule cannot be imported: {rule.Name}");
             if (string.IsNullOrWhiteSpace(rule.Grouping)) rule.Grouping = MFWConstants.MainRuleGroup;
             if (!MfwRuleGroups.IsMfwGroup(rule.Grouping)) throw new InvalidDataException($"Rule '{rule.Name}' belongs to an unmanaged group.");
@@ -85,6 +86,8 @@ internal sealed class VerifiedRuleImport(IFirewallRuleQueryBackend query, IFirew
         }
 
         var originals = Read();
+        if (replace && originals.Any(FirewallPackageScope.HasScope))
+            throw new NotSupportedException(FirewallRuleCreationMapper.PackageScopeUnavailable);
         var receipts = new HashSet<FirewallRuleSnapshot>();
         bool wildWritten = false;
         bool removingOriginals = false;

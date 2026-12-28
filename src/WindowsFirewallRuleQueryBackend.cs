@@ -99,6 +99,13 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
 
                 if (!rule.Enabled)
                 {
+                    if (!CanEnableRule(rule))
+                    {
+                        failures.Add(new FirewallRuleOperationFailure(SafeRuleName(rule),
+                            new InvalidOperationException(FirewallRuleCreationMapper.PackageScopeUnavailable)));
+                        return;
+                    }
+
                     rule.Enabled = true;
                     enabledCount++;
                 }
@@ -178,6 +185,13 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
                     {
                         if (rule.Enabled != isEnabled)
                         {
+                            if (isEnabled && !CanEnableRule(rule))
+                            {
+                                failures.Add(new FirewallRuleOperationFailure(SafeRuleName(rule),
+                                    new InvalidOperationException(FirewallRuleCreationMapper.PackageScopeUnavailable)));
+                                continue;
+                            }
+
                             rule.Enabled = isEnabled;
                             changedCount++;
                         }
@@ -271,6 +285,9 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
         }
     }
 
+    internal static bool CanEnableRule(INetFwRule2 rule) =>
+        FirewallPackageScope.CanEnable(rule.Description, () => (rule as INetFwRule3)?.LocalAppPackageId);
+
     internal static FirewallRuleSnapshot CreateSnapshot(INetFwRule2 rule)
         => new(
             rule.Name ?? string.Empty,
@@ -288,7 +305,8 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
             (int)rule.Profiles,
             rule.Grouping ?? string.Empty,
             rule.InterfaceTypes ?? string.Empty,
-            rule.IcmpTypesAndCodes ?? string.Empty);
+            rule.IcmpTypesAndCodes ?? string.Empty,
+            rule is INetFwRule3 r3 ? r3.LocalAppPackageId ?? string.Empty : string.Empty);
 
     private static FirewallRuleQueryResult<T> Execute<T>(
         string operationName,

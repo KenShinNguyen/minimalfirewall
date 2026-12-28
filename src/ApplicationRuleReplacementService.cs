@@ -158,6 +158,8 @@ public sealed class ApplicationRuleReplacementService
         }
 
         var originals = GetRulesFor(path, directions);
+        if (originals.Any(FirewallPackageScope.HasScope))
+            throw new NotSupportedException(FirewallRuleCreationMapper.PackageScopeUnavailable);
         RequireNames(originals);
 
         var replacements = BuildReplacements(path, directions, NormalizeAction(action));

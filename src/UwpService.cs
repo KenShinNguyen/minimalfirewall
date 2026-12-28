@@ -22,7 +22,7 @@ namespace MinimalFirewall
         // -InputObject keeps the output a JSON array for 0 or 1 packages too; piping
         // would print nothing for none and a bare object for one.
         internal const string PackageQueryArguments =
-            "-NoProfile -NonInteractive -Command \"ConvertTo-Json -Compress -InputObject @(Get-AppxPackage -ErrorAction SilentlyContinue | Select-Object Name, PackageFamilyName, Publisher)\"";
+            "-NoProfile -NonInteractive -Command \"try { $ErrorActionPreference = 'Stop'; ConvertTo-Json -Compress -InputObject @(Get-AppxPackage -ErrorAction Stop | Select-Object Name, PackageFamilyName, Publisher) } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }\"";
 
         private readonly string _cachePath;
         private readonly Func<CancellationToken, Task<UwpQueryResult>> _runQuery;

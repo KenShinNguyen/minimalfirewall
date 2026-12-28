@@ -82,6 +82,13 @@ public interface IFirewallRuleCreationBackend
 /// </summary>
 public static class FirewallRuleCreationMapper
 {
+    internal const string PackageScopeUnavailable =
+        "This firewall backend cannot safely create or replace Microsoft Store/package-scoped rules. Existing rules are unchanged.";
+
+    internal static bool HasPackageScope(AdvancedRuleViewModel rule) =>
+        rule.Type == RuleType.UWP || !string.IsNullOrWhiteSpace(rule.LocalAppPackageId) ||
+        FirewallPackageScope.IsTagged(rule.Description);
+
     public static int MapActionValue(FirewallRuleCreationAction action) =>
         action switch
         {
@@ -170,6 +177,7 @@ public static class FirewallRuleCreationMapper
         string? icmpTypesAndCodes)
     {
         ArgumentNullException.ThrowIfNull(vm);
+        if (HasPackageScope(vm)) throw new NotSupportedException(PackageScopeUnavailable);
 
         return new FirewallRuleCreationDefinition(
             vm.Name,

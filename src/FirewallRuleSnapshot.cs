@@ -20,4 +20,5 @@ public sealed record FirewallRuleSnapshot(
     int Profiles,
     string Grouping,
     string InterfaceTypes,
-    string IcmpTypesAndCodes);
+    string IcmpTypesAndCodes,
+    string LocalAppPackageId = "");

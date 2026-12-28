@@ -29,6 +29,8 @@ The program is designed to be intuitive. For a concise user guide, see the [wiki
     - Lockdown adds a few system rules so Windows stays online (DHCP, DNS, network status, certificate checks). The kernel (System) may only reach the local network, and SMB/NetBIOS (TCP 445/139) to Internet addresses is always blocked so Windows cannot leak NTLM credentials to remote servers.
     - WSL2/Hyper-V needs the kernel to reach any address. Turn on **Settings → Protection → Allow WSL2/Hyper-V Internet access in Lockdown** if you use WSL (it starts on automatically when WSL distributions are installed). SMB to the Internet stays blocked either way.
     
+- **Temporary allowances:** New time-limited grants register a Windows Task Scheduler cleanup before granting access. The task removes only rules marked for that grant; it can run after the UI closes and retry after sleep or reboot. If scheduling is unavailable, no new temporary allowance is made. Older allowances still use their existing timer/startup cleanup.
+
 - **Real-Time Connection Alerts:** Get instant notifications when a blocked program attempts network access. Choose between interactive pop-ups for immediate action or silent, in-app alerts on the dashboard to review later.
     
 - **Simple & Advanced Rule Creation:**
@@ -122,7 +124,7 @@ By leveraging the battle-tested Windows Defender Firewall, Minimal Firewall avoi
 
 - Follows Microsoft's [best practices](https://support.microsoft.com/en-us/windows/risks-of-allowing-apps-through-windows-firewall-654559af-3f54-3dcf-349f-71ccd90bcc5c) for firewall management by favoring application-based rules over risky port-based rules.
     
-- Rules are program-specific, tied to an executable's path or a UWP app's Package Family Name, preventing malicious programs from impersonating an allowed app on the same port.
+- Program-specific rules use executable paths. Store (UWP) package-scoped creation, replacement and re-import are refused: the current COM rule writer cannot enforce a package SID. A package name in a description does not restrict traffic. Existing rules are not automatically changed; disabled legacy UWP-tagged rules are not re-enabled without a native package ID. Review older app-created UWP rules in Windows Firewall before relying on them.
     
 
 ## Technical Architecture

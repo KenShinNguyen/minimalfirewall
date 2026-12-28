@@ -12,6 +12,7 @@ namespace MinimalFirewall
     public class WildcardRuleService : IDisposable
     {
         private readonly string _configPath;
+        private readonly Action<string, string> _writeAtomic;
         private List<WildcardRule> _rules = [];
 
         private readonly ReaderWriterLockSlim _lock = new ReaderWriterLockSlim();
@@ -23,10 +24,11 @@ namespace MinimalFirewall
         {
         }
 
-        internal WildcardRuleService(string configPath)
+        internal WildcardRuleService(string configPath, Action<string, string>? writeAtomic = null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(configPath);
             _configPath = configPath;
+            _writeAtomic = writeAtomic ?? FileUtility.WriteAllTextAtomic;
             LoadRules();
         }
 
@@ -54,16 +56,16 @@ namespace MinimalFirewall
                     throw new InvalidOperationException("Wildcard definitions changed during import.");
                 var next = desired.ToList();
                 if (next.Count == expected.Count && next.Zip(expected, RulesEqual).All(equal => equal)) return;
-                FileUtility.WriteAllTextAtomic(_configPath, JsonSerializer.Serialize(next, WildcardRuleJsonContext.Default.ListWildcardRule));
-                _rules = next;
-                RebuildCache();
+                SaveAndPublish(next);
             }
             finally { _lock.ExitWriteLock(); }
         }
 
-        public void AddRule(WildcardRule rule)
+        public bool AddRule(WildcardRule rule)
         {
             ArgumentNullException.ThrowIfNull(rule);
+            if (!WildcardAction.TryParse(rule.Action, out _, out _))
+                throw new ArgumentException("Invalid wildcard action or direction.", nameof(rule));
 
             _lock.EnterWriteLock();
             try
@@ -72,12 +74,11 @@ namespace MinimalFirewall
                 // conflict, and only the first match would ever apply.
                 if (_rules.Any(existing => SameTarget(existing, rule)))
                 {
-                    return;
+                    return false;
                 }
 
-                _rules.Add(rule);
-                UpdateCacheForRule(rule);
-                SaveRules();
+                SaveAndPublish([.. _rules, rule]);
+                return true;
             }
             finally
             {
@@ -98,6 +99,8 @@ namespace MinimalFirewall
         {
             ArgumentNullException.ThrowIfNull(oldRule);
             ArgumentNullException.ThrowIfNull(newRule);
+            if (!WildcardAction.TryParse(newRule.Action, out _, out _))
+                throw new ArgumentException("Invalid wildcard action or direction.", nameof(newRule));
 
             _lock.EnterWriteLock();
             try
@@ -120,10 +123,9 @@ namespace MinimalFirewall
 
                 int index = _rules.IndexOf(storedRule);
 
-                _regexCache.Remove(storedRule);
-                _rules[index] = newRule;
-                UpdateCacheForRule(newRule);
-                SaveRules();
+                var next = _rules.ToList();
+                next[index] = newRule;
+                SaveAndPublish(next);
                 return true;
             }
             finally
@@ -132,7 +134,7 @@ namespace MinimalFirewall
             }
         }
 
-        public void RemoveRule(WildcardRule rule)
+        public bool RemoveRule(WildcardRule rule)
         {
             ArgumentNullException.ThrowIfNull(rule);
 
@@ -145,12 +147,13 @@ namespace MinimalFirewall
 
                 if (storedRule == null)
                 {
-                    return;
+                    return false;
                 }
 
-                _rules.Remove(storedRule);
-                _regexCache.Remove(storedRule);
-                SaveRules();
+                var next = _rules.ToList();
+                next.Remove(storedRule);
+                SaveAndPublish(next);
+                return true;
             }
             finally
             {
@@ -163,9 +166,7 @@ namespace MinimalFirewall
             _lock.EnterWriteLock();
             try
             {
-                _rules.Clear();
-                _regexCache.Clear();
-                SaveRules();
+                SaveAndPublish([]);
             }
             finally
             {
@@ -203,19 +204,14 @@ namespace MinimalFirewall
             }
         }
 
-        private void SaveRules()
+        // Called under the write lock. A failed replace must not change the active
+        // definitions or the matching cache (nor permit dependent firewall changes).
+        private void SaveAndPublish(List<WildcardRule> next)
         {
-            try
-            {
-                string json = JsonSerializer.Serialize(_rules, WildcardRuleJsonContext.Default.ListWildcardRule);
-                FileUtility.WriteAllTextAtomic(_configPath, json);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                AppLog.Report("[ERROR] Failed to save wildcard rules: " + ex.Message);
-            }
+            _writeAtomic(_configPath, JsonSerializer.Serialize(next, WildcardRuleJsonContext.Default.ListWildcardRule));
+            _rules = next;
+            RebuildCache();
         }
-
 
         // Converts wildcard strings (e.g. "path\to\*" or "*.exe") into compiled Regex objects.
         private void RebuildCache()

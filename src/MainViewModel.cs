@@ -495,7 +495,7 @@ namespace MinimalFirewall
         {
             // The event listener already tried any Allow wildcard. A connection that still gets here
             // needs the user: a shared svchost must not be opened as a whole, or the rule failed.
-            if (_wildcardRuleService.Match(pending.AppPath)?.Action.StartsWith("Block", StringComparison.OrdinalIgnoreCase) == true)
+            if (WildcardAction.TryParse(_wildcardRuleService.Match(pending.AppPath)?.Action, out Actions action, out _) && action == Actions.Block)
             {
                 return;
             }
@@ -807,11 +807,15 @@ namespace MinimalFirewall
 
         public void ApplyRuleChange(AggregatedRuleViewModel item, string action)
         {
+            if (item.UnderlyingRules.Any(TemporaryGrantGuard.IsReserved)) return;
             var firstRule = item.UnderlyingRules.FirstOrDefault();
             if (firstRule == null)
             {
                 return;
             }
+
+            if (item.UnderlyingRules.Any(FirewallRuleCreationMapper.HasPackageScope))
+                return;
 
             switch (firstRule.Type)
             {
@@ -824,37 +828,8 @@ namespace MinimalFirewall
                     _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ApplyServiceRule, servicePayload, $"Applying: {action} to Service {item.Name}"));
                     break;
                 case RuleType.UWP:
-                    string pfn = string.Empty;
-
-                    // Check if it's MFW-created UWP rule 
-                    if (firstRule.Description != null && firstRule.Description.Contains(MFWConstants.UwpDescriptionPrefix))
-                    {
-                        pfn = firstRule.Description.Replace(MFWConstants.UwpDescriptionPrefix, "");
-                    }
-                    else
-                    {
-                        // Match from the cached UWP apps list by Name
-                        var uwpApps = _dataService.LoadUwpAppsFromCache();
-                        var matchingUwp = uwpApps.FirstOrDefault(u => string.Equals(u.Name, item.Name, StringComparison.OrdinalIgnoreCase));
-
-                        if (matchingUwp != null)
-                        {
-                            pfn = matchingUwp.PackageFamilyName;
-                        }
-                        else
-                        {
-                            // Fallback, use the raw ApplicationName
-                            pfn = firstRule.ApplicationName ?? string.Empty;
-                        }
-                    }
-
-                    if (!string.IsNullOrEmpty(pfn))
-                    {
-                        var uwpApp = new UwpApp { Name = item.Name, PackageFamilyName = pfn };
-                        var uwpPayload = new ApplyUwpRulePayload { UwpApps = [uwpApp], Action = action };
-                        _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ApplyUwpRule, uwpPayload, $"Applying: {action} to UWP {item.Name}"));
-                    }
-                    break;
+                    // The rule menu reports this limitation; never enqueue or display an optimistic update.
+                    return;
             }
 
             FirewallActionsService.ParseActionString(action, out Actions parsedAction, out Directions parsedDirection);
@@ -874,7 +849,7 @@ namespace MinimalFirewall
             RulesListUpdated?.Invoke();
         }
 
-        public void DeleteRules(List<AggregatedRuleViewModel> rulesToDelete)
+        public async Task<bool> DeleteRulesAsync(List<AggregatedRuleViewModel> rulesToDelete)
         {
             var wildcardRulesToDelete = rulesToDelete
                 .Where(i => i.Type == RuleType.Wildcard && i.WildcardDefinition != null)
@@ -884,11 +859,14 @@ namespace MinimalFirewall
                 .Where(i => i.Type != RuleType.Wildcard)
                 .SelectMany(i => i.UnderlyingRules.Select(r => r.Name))
                 .ToList();
+            bool succeeded = true;
             foreach (var wildcardRule in wildcardRulesToDelete)
             {
                 var payload = new DeleteWildcardRulePayload { Wildcard = wildcardRule };
-                _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.DeleteWildcardRules, payload, "Deleting wildcard rule..."));
-                _wildcardRuleService.RemoveRule(wildcardRule);
+                if (await _backgroundTaskService.EnqueueAndWaitAsync(FirewallTaskType.RemoveWildcardRule, payload, "Deleting wildcard rule..."))
+                    AllAggregatedRules.RemoveAll(r => rulesToDelete.Contains(r) && r.WildcardDefinition == wildcardRule);
+                else
+                    succeeded = false;
             }
 
             if (standardRuleNamesToDelete.Count > 0)
@@ -897,7 +875,8 @@ namespace MinimalFirewall
                 _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.DeleteAdvancedRules, payload, $"Deleting {standardRuleNamesToDelete.Count} rules..."));
             }
 
-            AllAggregatedRules.RemoveAll(rulesToDelete.Contains);
+            AllAggregatedRules.RemoveAll(r => r.Type != RuleType.Wildcard && rulesToDelete.Contains(r));
+            return succeeded;
         }
 
         public static AggregatedRuleViewModel CreateAggregatedRuleFromAdvancedRule(AdvancedRuleViewModel advancedRule)
@@ -1111,13 +1090,8 @@ namespace MinimalFirewall
         }
 
         /// <summary>Saves the wildcard and applies it to this connection. Returns whether its firewall rules were created.</summary>
-        public Task<bool> CreateWildcardRuleAsync(PendingConnectionViewModel pending, WildcardRule newRule)
+        public async Task<bool> CreateWildcardRuleAsync(PendingConnectionViewModel pending, WildcardRule newRule)
         {
-            _eventListenerService.SnoozeNotificationsForApp(pending.AppPath, TimeSpan.FromSeconds(10));
-            _eventListenerService.ClearPendingNotification(pending.AppPath, pending.Direction);
-
-            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.AddWildcardRule, newRule, "Saving wildcard definition..."));
-
             // Create the rules for this app from the wildcard itself, so they carry its tag and are
             // removed with it, instead of a separate per-app rule (upstream).
             var payload = new ApplyWildcardMatchPayload
@@ -1127,8 +1101,13 @@ namespace MinimalFirewall
                 Rule = newRule,
                 ServicesConfirmed = pending.ServicesConfirmed
             };
+            if (!await _backgroundTaskService.EnqueueAndWaitAsync(FirewallTaskType.SaveAndApplyWildcardMatch, payload, "Saving and applying wildcard definition..."))
+                return false;
+
+            _eventListenerService.SnoozeNotificationsForApp(pending.AppPath, TimeSpan.FromSeconds(10));
+            _eventListenerService.ClearPendingNotification(pending.AppPath, pending.Direction);
             PendingConnections.Remove(pending);
-            return _backgroundTaskService.ApplyWildcardMatchAsync(payload);
+            return true;
         }
 
         public async Task CleanUpOrphanedRulesAsync()

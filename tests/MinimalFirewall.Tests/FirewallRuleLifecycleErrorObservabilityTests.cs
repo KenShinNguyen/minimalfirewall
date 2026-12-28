@@ -6,6 +6,18 @@ namespace MinimalFirewall.Tests;
 
 public sealed class FirewallRuleLifecycleErrorObservabilityTests
 {
+    [Theory]
+    [InlineData("Allow (All)")]
+    [InlineData("Block (Inbound)")]
+    public void PackageChangeRefusesBeforeReadingCacheOrRemovingAnyRule(string action)
+    {
+        var backend = new FailingBackend(FirewallRuleLifecycleOperationResult.Success());
+        var service = CreateService(new RecordingLogger(), backend);
+        Assert.Throws<NotSupportedException>(() => service.ApplyUwpRuleChange(
+            [new UwpApp { Name = "Example", PackageFamilyName = "Example_1" }], action));
+        Assert.Equal(0, backend.UwpDeletes);
+    }
+
     [Fact]
     public void Execute_TranslatesUnauthorizedAccessToFailureResultWithHResultAndException()
     {
@@ -108,7 +120,12 @@ public sealed class FirewallRuleLifecycleErrorObservabilityTests
     private sealed class FailingBackend(FirewallRuleLifecycleOperationResult failure) : IFirewallRuleLifecycleBackend
     {
         public FirewallRuleLifecycleOperationResult DeleteByPath(IReadOnlyList<string> appPaths) => failure;
-        public FirewallRuleLifecycleOperationResult DeleteUwp(IReadOnlyList<string> packageFamilyNames) => failure;
+        public int UwpDeletes { get; private set; }
+        public FirewallRuleLifecycleOperationResult DeleteUwp(IReadOnlyList<string> packageFamilyNames)
+        {
+            UwpDeletes++;
+            return failure;
+        }
         public FirewallRuleLifecycleOperationResult DeleteByName(IReadOnlyList<string> ruleNames) => failure;
         public FirewallRuleLifecycleOperationResult DeleteByDescription(string description) => failure;
         public FirewallRuleLifecycleOperationResult DeleteByGroup(string groupName) => failure;

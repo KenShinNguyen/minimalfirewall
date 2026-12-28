@@ -58,6 +58,24 @@ public sealed class FirewallDataServiceCacheLifecycleTests
     }
 
     [Fact]
+    public async Task AggregationKeepsDifferentPackageScopesSeparate()
+    {
+        using var storage = new TemporaryRuleTimestampStorage();
+        var backend = new InMemoryFirewallBackend();
+        var common = DemoSnapshot("Shared", Directions.Outgoing, isAllow: false);
+        backend.Seed(common,
+            common with { Name = "Package A", LocalAppPackageId = "S-1-15-2-1" },
+            common with { Name = "Package B", LocalAppPackageId = "S-1-15-2-2" },
+            common with { Name = "Legacy A", Description = MFWConstants.UwpDescriptionPrefix + "A" },
+            common with { Name = "Legacy B", Description = MFWConstants.UwpDescriptionPrefix + "B" });
+        var service = CreateService(backend, storage);
+
+        var aggregates = await service.GetAggregatedRulesAsync(CancellationToken.None);
+        Assert.Equal(5, aggregates.Count);
+        Assert.All(aggregates, a => Assert.Single(a.UnderlyingRules));
+    }
+
+    [Fact]
     public async Task ClearAggregatedRulesCache_RebuildsAggregateAndKeepsSnapshotCache()
     {
         using var storage = new TemporaryRuleTimestampStorage();

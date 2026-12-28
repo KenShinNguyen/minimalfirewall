@@ -233,7 +233,10 @@ namespace MinimalFirewall
 
                 var groupedByGroupingAndProtocol = allMfwRules
                     .Where(r => r.IsEnabled)
-                    .GroupBy(r => (r.Grouping, r.ApplicationName, r.ServiceName, r.Protocol))
+                    .GroupBy(r => (r.Grouping, r.ApplicationName, r.ServiceName, r.Protocol,
+                        PackageId: r.LocalAppPackageId?.ToUpperInvariant() ?? string.Empty,
+                        LegacyPackage: FirewallPackageScope.LegacyIdentity(r.Description),
+                        Temporary: TemporaryGrantGuard.IsReserved(r) ? r.Name : string.Empty))
                     .ToList();
 
                 var aggRules = new List<AggregatedRuleViewModel>();
@@ -439,7 +442,7 @@ namespace MinimalFirewall
 
         private static RuleType DetermineRuleType(AdvancedRuleViewModel rule)
         {
-            if ((rule.Description != null && rule.Description.StartsWith(MFWConstants.UwpDescriptionPrefix, StringComparison.Ordinal)) ||
+            if (FirewallRuleCreationMapper.HasPackageScope(rule) ||
                  (rule.ApplicationName != null && rule.ApplicationName.StartsWith('@')) ||
                 (rule.Name != null && rule.Name.StartsWith('@')))
             {
@@ -516,6 +519,7 @@ namespace MinimalFirewall
             {
                 Name = string.IsNullOrEmpty(rule.Name) ? "Unnamed Rule" : rule.Name,
                 Description = rawDescription,
+                LocalAppPackageId = rule.LocalAppPackageId,
                 IsEnabled = rule.IsEnabled,
                 Status = rule.IsAllow ? "Allow" : "Block",
                 Direction = (Directions)rule.Direction,

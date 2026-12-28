@@ -16,6 +16,38 @@ public sealed class FirewallConfigTransferCoordinatorTests : IDisposable
     public FirewallConfigTransferCoordinatorTests()
         => Directory.CreateDirectory(_directory);
 
+    [Theory]
+    [InlineData("Block (inbound)", Actions.Block, Directions.Incoming)]
+    [InlineData("Allow (aLl)", Actions.Allow, Directions.Incoming | Directions.Outgoing)]
+    [InlineData("ALLOW Incoming", Actions.Allow, Directions.Incoming)]
+    [InlineData("Block (outgoing)", Actions.Block, Directions.Outgoing)]
+    [InlineData("block", Actions.Block, Directions.Outgoing)]
+    public void WildcardImport_RecognizesExactLegacyAndCurrentActions(string label, Actions action, Directions direction)
+    {
+        Assert.True(WildcardAction.TryParse(label, out var parsedAction, out var parsedDirection));
+        Assert.Equal(action, parsedAction);
+        Assert.Equal(direction, parsedDirection);
+        Assert.True(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(WildcardJson(label), out _, out _));
+    }
+
+    [Theory]
+    [InlineData("Block (unknown)")]
+    [InlineData("AllowAll")]
+    [InlineData("Block (inbound")]
+    [InlineData("Allow (All) trailing")]
+    [InlineData("Block Inbound Outbound")]
+    public void WildcardImport_RejectsMalformedAction(string label)
+    {
+        Assert.False(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(
+            WildcardJson(label), out var result, out string error));
+        Assert.Null(result);
+        Assert.Contains("Wildcard rule #1", error);
+    }
+
+    private static string WildcardJson(string label) => JsonSerializer.Serialize(
+        new ExportContainer { AdvancedRules = [], WildcardRules = [new WildcardRule { FolderPath = @"C:\Apps", ExeName = "*.exe", Action = label }] },
+        ExportContainerJsonContext.Default.ExportContainer);
+
     [Fact]
     public void TryDeserializeAndValidate_MalformedOrEmptyJson_ReturnsCleanFailure()
     {
@@ -48,6 +80,37 @@ public sealed class FirewallConfigTransferCoordinatorTests : IDisposable
         Assert.False(valid);
         Assert.Null(result);
         Assert.Contains("32-byte", failureReason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("MFW - Temp Allow - Test", "")]
+    [InlineData("Temp Allow - Test", "")]
+    [InlineData("renamed", "Minimal Firewall temporary allowance: 123")]
+    public void ImportRefusesReservedTemporaryGrantMetadata(string name, string description)
+    {
+        var vm = new AdvancedRuleViewModel { Name = name, Description = description,
+            Status = "Allow", Direction = Directions.Outgoing, Protocol = 256 };
+        var json = JsonSerializer.Serialize(new ExportContainer { AdvancedRules = [vm] },
+            ExportContainerJsonContext.Default.ExportContainer);
+        Assert.False(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(json, out var container, out var reason));
+        Assert.Null(container);
+        Assert.Contains("Temporary allowances", reason);
+    }
+
+    [Theory]
+    [InlineData(RuleType.UWP, "", "")]
+    [InlineData(RuleType.Advanced, "S-1-15-2-123", "")]
+    [InlineData(RuleType.Program, "", "UWP App; PFN=Example")]
+    public void PackageScopeIsNeverDroppedOnImportOrCreation(RuleType type, string sid, string description)
+    {
+        var rule = new AdvancedRuleViewModel { Name = "test", Direction = Directions.Outgoing,
+            Status = "Allow", Protocol = 256, Type = type, LocalAppPackageId = sid, Description = description };
+        var json = JsonSerializer.Serialize(new ExportContainer { AdvancedRules = [rule] },
+            ExportContainerJsonContext.Default.ExportContainer);
+        Assert.False(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(json, out var result, out var reason));
+        Assert.Null(result);
+        Assert.Contains("package-scoped", reason);
+        Assert.Throws<NotSupportedException>(() => FirewallRuleCreationMapper.FromViewModel(rule, null, null));
     }
 
     [Fact]

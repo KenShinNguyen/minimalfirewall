@@ -114,8 +114,7 @@ public class AdvancedRuleViewModel
     public DateTime? DateAdded { get; set; }
     public string AutoAllowedPublisher { get; set; } = string.Empty;
 
-    /// <summary>App package (AppContainer) SID the rule is limited to; read only for rule review.</summary>
-    [JsonIgnore]
+    /// <summary>App package (AppContainer) SID the rule is limited to; preserved in backup so it cannot be mistaken for an unscoped rule.</summary>
     public string LocalAppPackageId { get; set; } = string.Empty;
 
     // Checks if all firewall-relevant properties match (Case-Insensitive for strings)
@@ -134,6 +133,7 @@ public class AdvancedRuleViewModel
                Eq(Status, other.Status) &&
                Direction == other.Direction &&
                Protocol == other.Protocol &&
+               Eq(LocalAppPackageId, other.LocalAppPackageId) &&
                Eq(ApplicationName, other.ApplicationName) &&
                Eq(ServiceName, other.ServiceName) &&
                Eq(LocalPorts, other.LocalPorts) &&
@@ -302,7 +302,9 @@ public enum FirewallTaskType
     DeleteAllApplicationRules,
     ReplaceApplicationRules,
     DeleteSelectedRule,
-    ApplyWildcardMatch
+    ApplyWildcardMatch,
+    SaveAndApplyWildcardMatch,
+    ReplaceAdvancedRules
 }
 
 /// <summary>Upstream: wildcard matches are applied on the background queue, off the event listener thread.</summary>
@@ -354,6 +356,11 @@ public record DeleteWildcardRulePayload { public WildcardRule Wildcard { get; in
 public record ProcessPendingConnectionPayload { public PendingConnectionViewModel PendingConnection { get; init; } = new(); public string Decision { get; init; } = ""; public TimeSpan Duration { get; init; } = default; public bool TrustPublisher { get; init; } = false; }
 public record ForeignRuleChangePayload { public FirewallRuleChange Change { get; init; } = new(); public bool Acknowledge { get; init; } = true; }
 public record AllForeignRuleChangesPayload { public List<FirewallRuleChange> Changes { get; init; } = []; }
+internal sealed record ReplaceAdvancedRulesPayload
+{
+    public IReadOnlyList<AdvancedRuleViewModel> Previous { get; init; } = [];
+    public AdvancedRuleViewModel Updated { get; init; } = new();
+}
 public record CreateAdvancedRulePayload { public AdvancedRuleViewModel ViewModel { get; init; } = new(); public string InterfaceTypes { get; init; } = ""; public string IcmpTypesAndCodes { get; init; } = ""; }
 public record SetGroupEnabledStatePayload { public string GroupName { get; init; } = string.Empty; public bool IsEnabled { get; init; } }
 public record UpdateWildcardRulePayload { public WildcardRule OldRule { get; init; } = new(); public WildcardRule NewRule { get; init; } = new(); }
@@ -363,4 +370,15 @@ public record ImportRulesPayload
     public bool Replace { get; init; }
     internal bool Completed { get; set; }
     internal string? Failure { get; set; }
+}
+
+/// <summary>Reserved ownership metadata must never be copied into a permanent rule.</summary>
+internal static class TemporaryGrantGuard
+{
+    internal const string Message = "Temporary allowances cannot be edited, copied or imported as permanent rules. Delete the grant or let it expire.";
+    internal static bool IsReserved(string? name, string? description) =>
+        name?.StartsWith(TemporaryGrantExpiryDefinition.RulePrefix, StringComparison.OrdinalIgnoreCase) == true ||
+        name?.StartsWith("Temp Allow - ", StringComparison.OrdinalIgnoreCase) == true ||
+        description?.StartsWith("Minimal Firewall temporary allowance:", StringComparison.OrdinalIgnoreCase) == true;
+    internal static bool IsReserved(AdvancedRuleViewModel rule) => IsReserved(rule.Name, rule.Description);
 }

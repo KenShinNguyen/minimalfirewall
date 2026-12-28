@@ -48,6 +48,7 @@
     <Compile Include="../../src/FirewallOutboundAction.cs" Link="src/FirewallOutboundAction.cs" />
     <Compile Include="../../src/FirewallPolicyOperationResult.cs" Link="src/FirewallPolicyOperationResult.cs" />
     <Compile Include="../../src/FirewallPolicyResult.cs" Link="src/FirewallPolicyResult.cs" />
+    <Compile Include="../../src/FirewallPackageScope.cs" Link="src/FirewallPackageScope.cs" />
     <Compile Include="../../src/FirewallRuleSnapshot.cs" Link="src/FirewallRuleSnapshot.cs" />
     <Compile Include="../../src/IAppLogger.cs" Link="src/IAppLogger.cs" />
     <Compile Include="../../src/IFirewallPolicyAdminBackend.cs" Link="src/IFirewallPolicyAdminBackend.cs" />
@@ -67,7 +68,9 @@
     <Compile Include="../../src/SafeAsyncRunner.cs" Link="src/SafeAsyncRunner.cs" />
     <Compile Include="../../src/SharedServiceHost.cs" Link="src/SharedServiceHost.cs" />
     <Compile Include="../../src/SlidingCache.cs" Link="src/SlidingCache.cs" />
+    <Compile Include="../../src/TemporaryGrantExpiryDefinition.cs" Link="src/TemporaryGrantExpiryDefinition.cs" />
     <Compile Include="../../src/TypedObjects.cs" Link="src/TypedObjects.cs" />
+    <Compile Include="../../src/WildcardAction.cs" Link="src/WildcardAction.cs" />
     <Compile Include="../../src/WfpAuditPolicyCoordinator.cs" Link="src/WfpAuditPolicyCoordinator.cs" />
     <Compile Include="../../src/WfpAuditPolicyLease.cs" Link="src/WfpAuditPolicyLease.cs" />
   </ItemGroup>
@@ -77,6 +80,7 @@
     <Compile Include="../MinimalFirewall.Tests/AppLogReportTests.cs" Link="Tests/AppLogReportTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/DuplicateRuleCleanupTests.cs" Link="Tests/DuplicateRuleCleanupTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/FirewallConfigTransferCoordinatorTests.cs" Link="Tests/FirewallConfigTransferCoordinatorTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/FirewallPackageScopeTests.cs" Link="Tests/FirewallPackageScopeTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/FirewallRuleUpdateBoundaryTests.cs" Link="Tests/FirewallRuleUpdateBoundaryTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/FirewallRollbackVerificationTests.cs" Link="Tests/FirewallRollbackVerificationTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/LatestRequestGateTests.cs" Link="Tests/LatestRequestGateTests.cs" />
@@ -84,6 +88,7 @@
     <Compile Include="../MinimalFirewall.Tests/RotatingFileAppLoggerTests.cs" Link="Tests/RotatingFileAppLoggerTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/SafeAsyncRunnerTests.cs" Link="Tests/SafeAsyncRunnerTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/SharedServiceHostTests.cs" Link="Tests/SharedServiceHostTests.cs" />
+    <Compile Include="../MinimalFirewall.Tests/TemporaryGrantExpiryDefinitionTests.cs" Link="Tests/TemporaryGrantExpiryDefinitionTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/TypedObjectRangeTests.cs" Link="Tests/TypedObjectRangeTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/WfpAuditPolicyCoordinatorTests.cs" Link="Tests/WfpAuditPolicyCoordinatorTests.cs" />
     <Compile Include="../MinimalFirewall.Tests/WfpAuditPolicyLeaseTests.cs" Link="Tests/WfpAuditPolicyLeaseTests.cs" />

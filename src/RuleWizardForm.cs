@@ -249,13 +249,19 @@ namespace MinimalFirewall
         private void blockDeviceButton_Click(object sender, EventArgs e) => StartWizardTemplate(RuleTemplate.BlockDevice, WizardStep.GetBlockDeviceIP);
         private void restrictAppButton_Click(object sender, EventArgs e) => StartWizardTemplate(RuleTemplate.RestrictApp, WizardStep.GetRestrictApp);
 
-        private void wildcardRuleButton_Click(object sender, EventArgs e)
+        private async void wildcardRuleButton_Click(object sender, EventArgs e)
         {
             using var wildcardDialog = new WildcardCreatorForm(_wildcardRuleService, _appSettings);
             if (wildcardDialog.ShowDialog(this) == DialogResult.OK)
             {
                 var newRule = wildcardDialog.NewRule;
-                _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.AddWildcardRule, newRule));
+                bool saved = await _backgroundTaskService.EnqueueAndWaitAsync(FirewallTaskType.AddWildcardRule, newRule, "Saving wildcard definition...");
+                if (IsDisposed || Disposing) return;
+                if (!saved)
+                {
+                    Messenger.MessageBox("The wildcard definition was not saved. Check the activity log.", "Wildcard Rules", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 DialogResult = DialogResult.OK;
                 Close();
             }

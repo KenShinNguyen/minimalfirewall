@@ -342,6 +342,19 @@ internal sealed class FirewallConfigTransferCoordinator
                 return false;
             }
 
+            if (TemporaryGrantGuard.IsReserved(rule))
+            {
+                failureReason = $"Advanced rule #{index + 1}: {TemporaryGrantGuard.Message}";
+                container = null;
+                return false;
+            }
+            if (FirewallRuleCreationMapper.HasPackageScope(rule))
+            {
+                failureReason = $"Advanced rule #{index + 1}: {FirewallRuleCreationMapper.PackageScopeUnavailable}";
+                container = null;
+                return false;
+            }
+
             // Older exported backups may omit Status. The existing rule-creation path
             // treated any non-Allow value as Block; make that legacy behavior explicit and fail-closed.
             if (string.IsNullOrWhiteSpace(rule.Status))
@@ -385,13 +398,8 @@ internal sealed class FirewallConfigTransferCoordinator
                 return false;
             }
 
-            bool validAction =
-                !string.IsNullOrWhiteSpace(rule.Action) &&
-                (rule.Action.StartsWith("Allow", StringComparison.OrdinalIgnoreCase) ||
-                 rule.Action.StartsWith("Block", StringComparison.OrdinalIgnoreCase));
-
             if (string.IsNullOrWhiteSpace(rule.FolderPath) ||
-                !validAction ||
+                !WildcardAction.TryParse(rule.Action, out _, out _) ||
                 rule.Protocol is < 0 or > 256)
             {
                 failureReason = $"Wildcard rule #{index + 1} has invalid required fields.";

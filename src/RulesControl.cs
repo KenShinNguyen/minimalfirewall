@@ -244,6 +244,12 @@ namespace MinimalFirewall
                         return;
                     }
 
+                    if (RefuseTemporaryEdit(aggRule.UnderlyingRules!)) return;
+                    if (aggRule.UnderlyingRules!.Any(FirewallRuleCreationMapper.HasPackageScope))
+                    {
+                        ShowPackageScopeUnavailable();
+                        return;
+                    }
                     using var dialog = new CreateAdvancedRuleForm(_actionsService, originalRule, _appSettings);
                     if (dialog.ShowDialog(FindForm()) == DialogResult.OK)
                     {
@@ -251,17 +257,7 @@ namespace MinimalFirewall
                         {
                             if (originalRule.HasSameSettings(dialog.RuleVm)) return;
 
-                            var deletePayload = new DeleteRulesPayload { RuleIdentifiers = [.. aggRule.UnderlyingRules?.Select(r => r.Name) ?? []] };
-                            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.DeleteAdvancedRules, deletePayload));
-
-                            var createPayload = new CreateAdvancedRulePayload { ViewModel = dialog.RuleVm, InterfaceTypes = dialog.RuleVm.InterfaceTypes, IcmpTypesAndCodes = dialog.RuleVm.IcmpTypesAndCodes };
-                            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.CreateAdvancedRule, createPayload));
-
-                            await _backgroundTaskService.WhenIdleAsync();
-                            if (DataRefreshRequested != null)
-                            {
-                                await DataRefreshRequested.Invoke();
-                            }
+                            await ReplaceAdvancedRulesAsync(aggRule.UnderlyingRules!, dialog.RuleVm);
                         }
                     }
                 }
@@ -272,7 +268,7 @@ namespace MinimalFirewall
             }
         }
 
-        private void DeleteRuleMenuItem_Click(object _, EventArgs _1)
+        private async void DeleteRuleMenuItem_Click(object _, EventArgs _1)
         {
             var items = GetSelectedRules();
             if (items.Count > 0)
@@ -280,7 +276,8 @@ namespace MinimalFirewall
                 var result = Messenger.MessageBox($"Are you sure you want to delete the {items.Count} selected rule(s)?", "Confirm Deletion", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (result == DialogResult.No) return;
 
-                _mainViewModel.DeleteRules(items);
+                if (!await _mainViewModel.DeleteRulesAsync(items) && !IsDisposed)
+                    Messenger.MessageBox("A wildcard could not be deleted. Check the activity log.", "Delete Rule", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 ApplyRulesFilters();
             }
         }
@@ -289,11 +286,28 @@ namespace MinimalFirewall
         {
             if (sender is not ToolStripMenuItem menuItem || menuItem.Tag?.ToString() is not string action) return;
 
-            foreach (var item in GetSelectedRules())
+            var selected = GetSelectedRules();
+            if (RefuseTemporaryEdit(selected.SelectMany(item => item.UnderlyingRules))) return;
+            if (selected.Any(item => item.UnderlyingRules.Any(FirewallRuleCreationMapper.HasPackageScope)))
+            {
+                ShowPackageScopeUnavailable();
+                return;
+            }
+            foreach (var item in selected)
             {
                 _mainViewModel.ApplyRuleChange(item, action);
             }
         }
+
+        private static bool RefuseTemporaryEdit(IEnumerable<AdvancedRuleViewModel> rules)
+        {
+            if (!rules.Any(TemporaryGrantGuard.IsReserved)) return false;
+            Messenger.MessageBox(TemporaryGrantGuard.Message, "Temporary allowance", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return true;
+        }
+
+        private static void ShowPackageScopeUnavailable() =>
+            Messenger.MessageBox(FirewallRuleCreationMapper.PackageScopeUnavailable, "Package-scoped rule", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
         private void RulesContextMenu_Opening(object sender, CancelEventArgs e)
         {
@@ -325,6 +339,12 @@ namespace MinimalFirewall
             var originalRule = aggRule.UnderlyingRules?.FirstOrDefault();
             if (originalRule == null) return;
 
+            if (RefuseTemporaryEdit(aggRule.UnderlyingRules!)) return;
+            if (aggRule.UnderlyingRules!.Any(FirewallRuleCreationMapper.HasPackageScope))
+            {
+                ShowPackageScopeUnavailable();
+                return;
+            }
             string currentDescription = originalRule.Description ?? "";
             string currentDomains = "";
 
@@ -407,18 +427,31 @@ namespace MinimalFirewall
                     IcmpTypesAndCodes = originalRule.IcmpTypesAndCodes
                 };
 
-                // Queue the replacement via the background service
-                var deletePayload = new DeleteRulesPayload { RuleIdentifiers = [.. aggRule.UnderlyingRules?.Select(r => r.Name) ?? []] };
-                _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.DeleteAdvancedRules, deletePayload));
+                await ReplaceAdvancedRulesAsync(aggRule.UnderlyingRules!, updatedRule);
+            }
+        }
 
-                var createPayload = new CreateAdvancedRulePayload { ViewModel = updatedRule, InterfaceTypes = updatedRule.InterfaceTypes, IcmpTypesAndCodes = updatedRule.IcmpTypesAndCodes };
-                _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.CreateAdvancedRule, createPayload));
-
-                await _backgroundTaskService.WhenIdleAsync();
-                if (DataRefreshRequested != null)
+        private async Task ReplaceAdvancedRulesAsync(IReadOnlyList<AdvancedRuleViewModel> previous, AdvancedRuleViewModel updated)
+        {
+            try
+            {
+                // Do not queue even a deletion until both definitions and the live inventory are safe.
+                await Task.Run(() => _actionsService.ValidateAdvancedRuleEdit(previous, updated));
+                var payload = new ReplaceAdvancedRulesPayload { Previous = previous, Updated = updated };
+                bool succeeded = await _backgroundTaskService.EnqueueAndWaitAsync(FirewallTaskType.ReplaceAdvancedRules,
+                    payload, "Replacing advanced rule");
+                if (!succeeded && !IsDisposed)
                 {
-                    await DataRefreshRequested.Invoke();
+                    string reason = _backgroundTaskService.TakeLastOperationFailure() ??
+                        "The replacement was not verified. Refresh the rules and check the activity log.";
+                    Messenger.MessageBox(reason, "Edit Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
+
+                if (!IsDisposed && DataRefreshRequested != null) await DataRefreshRequested.Invoke();
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed) Messenger.MessageBox(ex.Message, "Edit Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 

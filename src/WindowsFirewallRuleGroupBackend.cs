@@ -138,6 +138,13 @@ public sealed class WindowsFirewallRuleGroupBackend : IFirewallRuleGroupBackend
                         if (string.Equals(rule.Grouping, groupName, StringComparison.OrdinalIgnoreCase) &&
                             rule.Enabled != isEnabled)
                         {
+                            if (isEnabled && !WindowsFirewallRuleQueryBackend.CanEnableRule(rule))
+                            {
+                                failures.Add(new FirewallRuleGroupOperationFailure(SafeRuleName(rule),
+                                    new InvalidOperationException(FirewallRuleCreationMapper.PackageScopeUnavailable)));
+                                continue;
+                            }
+
                             rule.Enabled = isEnabled;
                             changedCount++;
                         }
