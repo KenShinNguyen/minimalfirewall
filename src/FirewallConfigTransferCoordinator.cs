@@ -392,13 +392,8 @@ internal sealed class FirewallConfigTransferCoordinator
                 return false;
             }
 
-            bool validAction =
-                !string.IsNullOrWhiteSpace(rule.Action) &&
-                (rule.Action.StartsWith("Allow", StringComparison.OrdinalIgnoreCase) ||
-                 rule.Action.StartsWith("Block", StringComparison.OrdinalIgnoreCase));
-
             if (string.IsNullOrWhiteSpace(rule.FolderPath) ||
-                !validAction ||
+                !WildcardAction.TryParse(rule.Action, out _, out _) ||
                 rule.Protocol is < 0 or > 256)
             {
                 failureReason = $"Wildcard rule #{index + 1} has invalid required fields.";

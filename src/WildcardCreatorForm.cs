@@ -164,7 +164,7 @@ namespace MinimalFirewall
             folderPathTextBox.Text = rule.FolderPath;
             exeNameTextBox.Text = rule.ExeName;
 
-            if (rule.Action.StartsWith("Allow", StringComparison.OrdinalIgnoreCase))
+            if (WildcardAction.TryParse(rule.Action, out Actions action, out _) && action == Actions.Allow)
             {
                 allowRadio.Checked = true;
             }
@@ -333,7 +333,7 @@ namespace MinimalFirewall
         // which only treats "(All)" as both directions.
         internal static string DirectionLabelFor(string? action)
         {
-            if (!FirewallActionsService.ParseActionString(action ?? string.Empty, out _, out Directions direction))
+            if (!WildcardAction.TryParse(action, out _, out Directions direction))
             {
                 return "Outbound";
             }

@@ -16,6 +16,38 @@ public sealed class FirewallConfigTransferCoordinatorTests : IDisposable
     public FirewallConfigTransferCoordinatorTests()
         => Directory.CreateDirectory(_directory);
 
+    [Theory]
+    [InlineData("Block (inbound)", Actions.Block, Directions.Incoming)]
+    [InlineData("Allow (aLl)", Actions.Allow, Directions.Incoming | Directions.Outgoing)]
+    [InlineData("ALLOW Incoming", Actions.Allow, Directions.Incoming)]
+    [InlineData("Block (outgoing)", Actions.Block, Directions.Outgoing)]
+    [InlineData("block", Actions.Block, Directions.Outgoing)]
+    public void WildcardImport_RecognizesExactLegacyAndCurrentActions(string label, Actions action, Directions direction)
+    {
+        Assert.True(WildcardAction.TryParse(label, out var parsedAction, out var parsedDirection));
+        Assert.Equal(action, parsedAction);
+        Assert.Equal(direction, parsedDirection);
+        Assert.True(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(WildcardJson(label), out _, out _));
+    }
+
+    [Theory]
+    [InlineData("Block (unknown)")]
+    [InlineData("AllowAll")]
+    [InlineData("Block (inbound")]
+    [InlineData("Allow (All) trailing")]
+    [InlineData("Block Inbound Outbound")]
+    public void WildcardImport_RejectsMalformedAction(string label)
+    {
+        Assert.False(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(
+            WildcardJson(label), out var result, out string error));
+        Assert.Null(result);
+        Assert.Contains("Wildcard rule #1", error);
+    }
+
+    private static string WildcardJson(string label) => JsonSerializer.Serialize(
+        new ExportContainer { AdvancedRules = [], WildcardRules = [new WildcardRule { FolderPath = @"C:\Apps", ExeName = "*.exe", Action = label }] },
+        ExportContainerJsonContext.Default.ExportContainer);
+
     [Fact]
     public void TryDeserializeAndValidate_MalformedOrEmptyJson_ReturnsCleanFailure()
     {

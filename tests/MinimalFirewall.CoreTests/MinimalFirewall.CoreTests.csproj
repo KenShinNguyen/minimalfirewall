@@ -68,6 +68,7 @@
     <Compile Include="../../src/SharedServiceHost.cs" Link="src/SharedServiceHost.cs" />
     <Compile Include="../../src/SlidingCache.cs" Link="src/SlidingCache.cs" />
     <Compile Include="../../src/TypedObjects.cs" Link="src/TypedObjects.cs" />
+    <Compile Include="../../src/WildcardAction.cs" Link="src/WildcardAction.cs" />
     <Compile Include="../../src/WfpAuditPolicyCoordinator.cs" Link="src/WfpAuditPolicyCoordinator.cs" />
     <Compile Include="../../src/WfpAuditPolicyLease.cs" Link="src/WfpAuditPolicyLease.cs" />
   </ItemGroup>

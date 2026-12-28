@@ -64,6 +64,8 @@ namespace MinimalFirewall
         public bool AddRule(WildcardRule rule)
         {
             ArgumentNullException.ThrowIfNull(rule);
+            if (!WildcardAction.TryParse(rule.Action, out _, out _))
+                throw new ArgumentException("Invalid wildcard action or direction.", nameof(rule));
 
             _lock.EnterWriteLock();
             try
@@ -97,6 +99,8 @@ namespace MinimalFirewall
         {
             ArgumentNullException.ThrowIfNull(oldRule);
             ArgumentNullException.ThrowIfNull(newRule);
+            if (!WildcardAction.TryParse(newRule.Action, out _, out _))
+                throw new ArgumentException("Invalid wildcard action or direction.", nameof(newRule));
 
             _lock.EnterWriteLock();
             try

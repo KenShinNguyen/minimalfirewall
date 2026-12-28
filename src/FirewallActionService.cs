@@ -1946,6 +1946,11 @@ namespace MinimalFirewall
                 return;
             }
 
+            ApplyRuleAction(appName, parsedAction, parsedDirection, createRule);
+        }
+
+        private static void ApplyRuleAction(string appName, Actions parsedAction, Directions parsedDirection, Action<string, Directions, Actions> createRule)
+        {
             bool bothDirs = parsedDirection.HasFlag(Directions.Incoming) && parsedDirection.HasFlag(Directions.Outgoing);
 
             if (parsedDirection.HasFlag(Directions.Incoming))
@@ -2088,7 +2093,7 @@ namespace MinimalFirewall
                 throw new InvalidOperationException($"No single service was chosen for the shared svchost '{appPath}' (services: '{serviceName}').");
             }
 
-            if (!ParseActionString(rule.Action, out Actions parsedAction, out Directions parsedDirection))
+            if (!WildcardAction.TryParse(rule.Action, out Actions parsedAction, out Directions parsedDirection))
             {
                 throw new ArgumentException($"Invalid action '{rule.Action}' in the wildcard for {rule.FolderPath}.");
             }
@@ -2182,7 +2187,7 @@ namespace MinimalFirewall
                 }
                 else
                 {
-                    ApplyRuleAction(ruleNameBase, rule.Action, (name, dir, act) => createRule(name, dir, act, rule.Protocol, sName));
+                    ApplyRuleAction(ruleNameBase, parsedAction, parsedDirection, (name, dir, act) => createRule(name, dir, act, rule.Protocol, sName));
                 }
             }
 

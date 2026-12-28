@@ -495,7 +495,7 @@ namespace MinimalFirewall
         {
             // The event listener already tried any Allow wildcard. A connection that still gets here
             // needs the user: a shared svchost must not be opened as a whole, or the rule failed.
-            if (_wildcardRuleService.Match(pending.AppPath)?.Action.StartsWith("Block", StringComparison.OrdinalIgnoreCase) == true)
+            if (WildcardAction.TryParse(_wildcardRuleService.Match(pending.AppPath)?.Action, out Actions action, out _) && action == Actions.Block)
             {
                 return;
             }

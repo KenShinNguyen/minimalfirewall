@@ -585,7 +585,8 @@ namespace MinimalFirewall
         /// </summary>
         internal async Task<bool> TryApplyWildcardMatchAsync(string appPath, string serviceName, WildcardRule matchingRule)
         {
-            if (matchingRule.Action.StartsWith("Allow", StringComparison.OrdinalIgnoreCase))
+            if (!WildcardAction.TryParse(matchingRule.Action, out Actions action, out _)) return false;
+            if (action == Actions.Allow)
             {
                 // A wildcard that covers svchost must not open every service in the process: with
                 // several (or unknown) services the user picks them in the popup instead.
