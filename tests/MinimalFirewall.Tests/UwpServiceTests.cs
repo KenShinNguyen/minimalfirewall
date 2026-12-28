@@ -37,6 +37,7 @@ public sealed class UwpServiceTests : IDisposable
         new UwpQueryResult(true, 0, string.Empty, string.Empty),
         new UwpQueryResult(true, 0, "WARNING: something", string.Empty),
         new UwpQueryResult(true, 0, "[{\"Name\":", string.Empty),
+        new UwpQueryResult(true, 1, "[]", "Package enumeration failed"),
     ];
 
     [Theory]
@@ -45,6 +46,7 @@ public sealed class UwpServiceTests : IDisposable
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
+    [InlineData(5)]
     public async Task FailedQuery_KeepsTheExistingCache(int failedQuery)
     {
         UwpQueryResult failed = FailedQueries[failedQuery];
@@ -110,6 +112,14 @@ public sealed class UwpServiceTests : IDisposable
             Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
             path);
         Assert.True(File.Exists(path), $"Windows PowerShell was not found at '{path}'.");
+    }
+
+    [Fact]
+    public void PackageQueryDoesNotConvertEnumerationErrorsToSuccess()
+    {
+        Assert.Contains("Get-AppxPackage -ErrorAction Stop", UwpService.PackageQueryArguments);
+        Assert.Contains("exit 1", UwpService.PackageQueryArguments);
+        Assert.DoesNotContain("SilentlyContinue", UwpService.PackageQueryArguments);
     }
 
     [Fact]
