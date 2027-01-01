@@ -54,7 +54,7 @@ private static int DeleteMatchingRules(Func<INetFwRule2, bool> predicate)
                     }
                 }
 
-                RemoveTargets(comRules, targets);
+                RemoveTargets(comRules, targets, kept: []);
                 return targets.Count;
             }
             finally
@@ -368,6 +368,7 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
         }
 
         var remaining = new List<FirewallRuleSnapshot>(snapshots);
+        var kept = new List<FirewallRuleSnapshot>();
         var targets = new List<DeletionTarget>();
         INetFwPolicy2 firewallPolicy = GetLocalPolicy();
         INetFwRules? comRules = null;
@@ -388,6 +389,10 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
                         targets.Add(DeletionTarget.For(rule, live));
                         keep = true;
                     }
+                    else
+                    {
+                        kept.Add(live);
+                    }
                 }
                 finally
                 {
@@ -405,7 +410,7 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
                     "Refresh the rule list and try again.");
             }
 
-            RemoveTargets(comRules, targets);
+            RemoveTargets(comRules, targets, kept);
         }
         finally
         {
@@ -414,23 +419,29 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
     }
 
     /// <summary>A live rule to delete, with the unique name it is removed under.</summary>
-    private sealed record DeletionTarget(INetFwRule2 Rule, string OriginalName, string TransactionName, bool IsTemporaryGrant)
+    private sealed record DeletionTarget(INetFwRule2 Rule, FirewallRuleSnapshot Original, string TransactionName, bool IsTemporaryGrant)
     {
         internal static DeletionTarget For(INetFwRule2 rule, FirewallRuleSnapshot live)
         {
             var transaction = TemporaryGrantExpiryDefinition.DeletionTransactionIdentity(live, Guid.NewGuid());
-            return new(rule, live.Name, transaction.Name, transaction.IsTemporaryGrant);
+            return new(rule, live, transaction.Name, transaction.IsTemporaryGrant);
         }
     }
 
-    private static void RemoveTargets(INetFwRules comRules, IReadOnlyList<DeletionTarget> targets)
+    /// <param name="kept">The rules that stay, so that an identical copy is not taken for a deleted rule.</param>
+    private static void RemoveTargets(INetFwRules comRules, IReadOnlyList<DeletionTarget> targets, IReadOnlyList<FirewallRuleSnapshot> kept)
     {
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
         var renamed = new List<DeletionTarget>();
         try
         {
             foreach (var target in targets)
             {
-                target.Rule.Name = target.TransactionName;
+                FirewallRuleRemoval.Retry(() => target.Rule.Name = target.TransactionName);
                 renamed.Add(target);
             }
         }
@@ -439,8 +450,8 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
             foreach (var target in renamed)
             {
                 if (target.IsTemporaryGrant) continue; // Keep the scheduled cleanup identity; never revive a removed allowance.
-                try { target.Rule.Name = target.OriginalName; }
-                catch (COMException ex) { AppLog.Report($"[ERROR] DeleteExactRules: could not restore name '{target.OriginalName}': {ex.Message}"); }
+                try { FirewallRuleRemoval.Retry(() => target.Rule.Name = target.Original.Name); }
+                catch (COMException ex) { AppLog.Report($"[ERROR] DeleteExactRules: could not restore name '{target.Original.Name}': {ex.Message}"); }
             }
 
             throw;
@@ -451,7 +462,7 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
         {
             foreach (var target in targets)
             {
-                comRules.Remove(target.TransactionName);
+                FirewallRuleRemoval.Retry(() => comRules.Remove(target.TransactionName));
                 removed.Add(target.Rule);
             }
         }
@@ -467,7 +478,7 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
                 if (target.IsTemporaryGrant) continue;
                 try
                 {
-                    target.Rule.Name = target.OriginalName;
+                    FirewallRuleRemoval.Retry(() => target.Rule.Name = target.Original.Name);
                     if (removed.Contains(target.Rule)) comRules.Add(target.Rule);
                 }
                 catch (Exception restoreError) { failures.Add(restoreError.Message); }
@@ -475,6 +486,72 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
             if (failures.Count != 0)
                 throw new InvalidOperationException("Exact removal failed; rollback incomplete: " + string.Join("; ", failures), removalError);
             throw;
+        }
+
+        RemoveRestored(comRules, targets, kept);
+    }
+
+    /// <summary>Reads the rules back and removes any target that another program brought back.</summary>
+    private static void RemoveRestored(INetFwRules comRules, IReadOnlyList<DeletionTarget> targets, IReadOnlyList<FirewallRuleSnapshot> kept)
+    {
+        var deleted = targets.Select(target => target.Original).ToHashSet();
+        var transactionNames = targets.Select(target => target.TransactionName).ToHashSet(StringComparer.Ordinal);
+        for (int attempt = 1; ; attempt++)
+        {
+            // A write that was already under way ends within this time.
+            Thread.Sleep(FirewallRuleRemoval.SettleDelay);
+            var rules = new List<INetFwRule2>();
+            try
+            {
+                var live = new List<FirewallRuleSnapshot>();
+                foreach (INetFwRule2 rule in comRules)
+                {
+                    try
+                    {
+                        live.Add(WindowsFirewallRuleQueryBackend.CreateSnapshot(rule));
+                        rules.Add(rule);
+                    }
+                    catch (Exception ex)
+                    {
+                        // The targets were readable, so this is another rule.
+                        Marshal.ReleaseComObject(rule);
+                        AppLog.Report($"[WARN] Could not read a firewall rule after a deletion: {ex.Message}");
+                    }
+                }
+
+                var restored = FirewallRuleRemoval.FindRestored(live, transactionNames, deleted, kept);
+                if (restored.Count == 0)
+                {
+                    return;
+                }
+
+                if (attempt == FirewallRuleRemoval.MaxAttempts)
+                {
+                    throw new InvalidOperationException(
+                        $"Another program keeps restoring deleted firewall rules ({restored.Count} left, for example '{live[restored[0]].Name}').");
+                }
+
+                AppLog.Report($"[WARN] Another program restored {restored.Count} deleted firewall rule(s). Removing them again.");
+                foreach (int index in restored)
+                {
+                    string name = live[index].Name;
+                    if (!transactionNames.Contains(name))
+                    {
+                        name = TemporaryGrantExpiryDefinition.DeletionTransactionIdentity(live[index], Guid.NewGuid()).Name;
+                        transactionNames.Add(name);
+                        FirewallRuleRemoval.Retry(() => rules[index].Name = name);
+                    }
+
+                    FirewallRuleRemoval.Retry(() => comRules.Remove(name));
+                }
+            }
+            finally
+            {
+                foreach (var rule in rules)
+                {
+                    Marshal.ReleaseComObject(rule);
+                }
+            }
         }
     }
 
