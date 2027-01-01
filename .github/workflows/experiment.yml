@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
+        os: [windows-2025]
         code: [old, new]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -31,5 +31,5 @@ jobs:
         run: |
           "Microsoft Windows NT ${{ matrix.os }} ${{ matrix.code }}"
           $exe = (Get-ChildItem tests -Recurse -Filter MinimalFirewall.Tests.exe | Where-Object FullName -match '\\bin\\')[0].FullName
-          1..12 | ForEach-Object { $o = & $exe -method '*Deletion_CopesWith*' -noColor 2>&1 | Out-String; $s = ($o -split "`n" | Select-String 'Total:|Exception|0x8|restor|Failure' | Select-Object -First 3) -join ' / '; "$_ $($s.Trim())" }
+          1..12 | ForEach-Object { $o = & $exe -method '*Deletion_CopesWith*' -noColor 2>&1 | Out-String; $s = ($o -split "`n" | Select-String 'Total:|Exception|0x8|restor|Failure|Found' | Select-Object -First 3) -join ' / '; "$_ $($s.Trim())" }
           exit 0

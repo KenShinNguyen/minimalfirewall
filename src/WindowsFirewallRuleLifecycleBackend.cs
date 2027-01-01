@@ -530,6 +530,7 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
                 }
 
                 AppLog.Report($"[WARN] Another program restored {restored.Count} deleted firewall rule(s). Removing them again.");
+                Thread.Sleep(FirewallRuleRemoval.RetryDelay);
                 foreach (int index in restored)
                 {
                     string name = live[index].Name;

@@ -151,15 +151,19 @@ public sealed class RealWindowsFirewallTests
         string path = $@"C:\MinimalFirewall-test\{id}.exe";
         try
         {
-            for (int index = 0; index < 60; index++) Create($"MFW - Real firewall test - {id} - {index}", "contended", path);
-            using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
-            var writers = Enumerable.Range(0, 2).Select(_ => Task.Run(() => RewriteRules(path, stop.Token), CancellationToken.None)).ToArray();
-            await Task.Delay(300, CancellationToken.None);
+            for (int index = 0; index < 40; index++) Create($"MFW - Real firewall test - {id} - {index}", "contended", path);
+            var targets = Rules().Where(rule => rule.Description == "contended").ToList();
+            Assert.Equal(40, targets.Count);
 
-            var result = _lifecycle.DeleteExactRules([.. Rules().Where(rule => rule.Description == "contended")]);
-            await Task.WhenAll(writers);
+            using var ready = new ManualResetEventSlim();
+            var writer = Task.Run(() => RewriteRules(path, ready, TimeSpan.FromMilliseconds(700)), TestContext.Current.CancellationToken);
+            ready.Wait(TestContext.Current.CancellationToken);
+            var result = _lifecycle.DeleteExactRules(targets);
+            int writes = await writer;
 
             Assert.True(result.Succeeded, result.Error);
+            Assert.True(writes > targets.Count, "The other program did not write to the rules.");
+            Assert.DoesNotContain(Rules(), rule => rule.Description == "contended");
         }
         finally
         {
@@ -167,20 +171,28 @@ public sealed class RealWindowsFirewallTests
         }
     }
 
-    /// <summary>Keeps saving the rules of a program unchanged, from its own copy of the rule list.</summary>
-    private static void RewriteRules(string path, CancellationToken stop)
+    /// <summary>
+    /// Reads the rules of a program once and then keeps saving them unchanged, like a program that does
+    /// not know they are being deleted. Returns the number of writes.
+    /// </summary>
+    private static int RewriteRules(string path, ManualResetEventSlim ready, TimeSpan duration)
     {
-        while (!stop.IsCancellationRequested)
+        var policy = (INetFwPolicy2)Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")!)!;
+        var rules = policy.Rules.Cast<INetFwRule2>()
+            .Where(rule => string.Equals(rule.ApplicationName, path, StringComparison.OrdinalIgnoreCase)).ToList();
+        int writes = 0;
+        ready.Set();
+        for (var clock = System.Diagnostics.Stopwatch.StartNew(); clock.Elapsed < duration;)
         {
-            var policy = (INetFwPolicy2)Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")!)!;
-            var rules = policy.Rules.Cast<INetFwRule2>()
-                .Where(rule => string.Equals(rule.ApplicationName, path, StringComparison.OrdinalIgnoreCase)).ToList();
             foreach (var rule in rules)
             {
+                writes++;
                 try { rule.Enabled = true; }
                 catch (COMException) { /* The collision this test is about. */ }
             }
         }
+
+        return writes;
     }
 
     private static string RuleName(Guid grant) =>

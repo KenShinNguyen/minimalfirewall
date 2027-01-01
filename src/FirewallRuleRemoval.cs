@@ -11,7 +11,7 @@ internal static class FirewallRuleRemoval
 {
     internal const int AlreadyExists = unchecked((int)0x800700B7);
     internal const int MaxAttempts = 10;
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(50);
+    internal static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(50);
 
     /// <summary>Runs a rule change again while it collides with another writer.</summary>
     internal static void Retry(Action change, Action<TimeSpan>? wait = null)
