@@ -277,7 +277,7 @@ namespace MinimalFirewall
                 if (result == DialogResult.No) return;
 
                 if (!await _mainViewModel.DeleteRulesAsync(items) && !IsDisposed)
-                    Messenger.MessageBox("A wildcard could not be deleted. Check the activity log.", "Delete Rule", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Messenger.MessageBox("Some of the selected rules could not be deleted. Refresh the list and try again, or check the activity log.", "Delete Rule", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 ApplyRulesFilters();
             }
         }

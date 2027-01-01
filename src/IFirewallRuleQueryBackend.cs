@@ -4,16 +4,6 @@ using System.Collections.Generic;
 
 namespace MinimalFirewall;
 
-/// <summary>Plain snapshot of a Windows Firewall rule. Contains no COM types.</summary>
-public sealed record FirewallRuleSummary(
-    string Name,
-    string ApplicationName,
-    string Grouping,
-    int Protocol,
-    bool IsBlock,
-    string LocalPorts,
-    string RemotePorts);
-
 /// <summary>A single rule that could not be read or changed while a batch operation kept going.</summary>
 public sealed record FirewallRuleOperationFailure(string RuleName, Exception Exception);
 
@@ -53,11 +43,6 @@ public interface IFirewallRuleQueryBackend
     /// acquisition and release; callers receive only plain data.
     /// </summary>
     FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSnapshot>> GetAllRuleSnapshots();
-    /// <summary>
-    /// Returns every rule that belongs to a Minimal Firewall group (see <see cref="MfwRuleGroups.IsMfwGroup"/>).
-    /// Rules whose properties cannot be read are skipped and reported in <c>RuleFailures</c>.
-    /// </summary>
-    FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>> GetMfwRules();
 
     /// <summary>
     /// Enables every disabled Minimal Firewall rule (see <see cref="MfwRuleGroups.IsReenableTargetGroup"/>).
@@ -70,9 +55,6 @@ public interface IFirewallRuleQueryBackend
     /// A rule that fails is reported in <c>RuleFailures</c> and the remaining rules are still processed.
     /// </summary>
     FirewallRuleQueryResult<int> SetGroupEnabled(string groupName, bool isEnabled);
-
-    /// <summary>Returns rule names matching an application path and direction without exposing COM types.</summary>
-    FirewallRuleQueryResult<IReadOnlyList<string>> GetRuleNamesByPathAndDirection(string appPath, Directions direction);
 
     /// <summary>
     /// Bitmask of the currently active firewall profiles (Domain = 1, Private = 2, Public = 4).

@@ -103,6 +103,40 @@ public sealed class RealWindowsFirewallTests
         }
     }
 
+    /// <summary>Windows deletes rules by name only, and lets any number of rules share one.</summary>
+    [Fact]
+    public void Deletion_KeepsOtherRulesWithTheSameName()
+    {
+        RequireOptIn();
+        string name = $"MFW - Real firewall test - {Guid.NewGuid():N}";
+        string path = $@"C:\MinimalFirewall-test\{Guid.NewGuid():N}.exe";
+        try
+        {
+            Create(name, "keep, added first");
+            Create(name, "delete exactly");
+            Create(name, "delete by path", path);
+            Create(name, "delete by description");
+            Create(name, "keep, added last");
+            string[] Descriptions() => [.. Rules().Where(rule => rule.Name == name).Select(rule => rule.Description).Order()];
+
+            var exact = _lifecycle.DeleteExactRules([Assert.Single(Rules(), rule => rule.Name == name && rule.Description == "delete exactly")]);
+            Assert.True(exact.Succeeded, exact.Error);
+            Assert.Equal(["delete by description", "delete by path", "keep, added first", "keep, added last"], Descriptions());
+
+            var byPath = _lifecycle.DeleteByPath([path]);
+            Assert.True(byPath.Succeeded, byPath.Error);
+            Assert.Equal(["delete by description", "keep, added first", "keep, added last"], Descriptions());
+
+            var byDescription = _lifecycle.DeleteByDescription("delete by description");
+            Assert.True(byDescription.Succeeded, byDescription.Error);
+            Assert.Equal(["keep, added first", "keep, added last"], Descriptions());
+        }
+        finally
+        {
+            _lifecycle.DeleteByName([name, name, name, name, name]);
+        }
+    }
+
     private static string RuleName(Guid grant) =>
         TemporaryGrantExpiryDefinition.RulePrefix + "Real firewall test" + TemporaryGrantExpiryDefinition.NameSuffix(grant);
 
@@ -110,12 +144,12 @@ public sealed class RealWindowsFirewallTests
         WindowsTemporaryRuleExpiryBackend.ArmAndWrite(grant, expiryUtc,
             () => Create(RuleName(grant), TemporaryGrantExpiryDefinition.Marker(grant)));
 
-    private void Create(string name, string description)
+    private void Create(string name, string description, string path = @"C:\MinimalFirewall-test\does-not-exist.exe")
     {
         var result = _creation.CreateRule(new FirewallRuleCreationDefinition(
             name, description, true, MFWConstants.MainRuleGroup, ProtocolTypes.Any.Value,
             FirewallRuleCreationAction.Allow, FirewallRuleCreationDirection.Outgoing, "",
-            @"C:\MinimalFirewall-test\does-not-exist.exe", "*", "*", "*", "*", "", FirewallRuleCreationProfile.All, "All"));
+            path, "*", "*", "*", "*", "", FirewallRuleCreationProfile.All, "All"));
         Assert.True(result.Succeeded, result.Error);
     }
 

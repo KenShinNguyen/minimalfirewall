@@ -248,14 +248,6 @@ public sealed class FirewallDataServiceCacheLifecycleTests
                     "No test query result configured.");
         }
 
-        public FirewallRuleQueryResult<IReadOnlyList<string>> GetRuleNamesByPathAndDirection(
-            string appPath,
-            Directions direction) =>
-            FirewallRuleQueryResult<IReadOnlyList<string>>.Success([]);
-
-        public FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>> GetMfwRules() =>
-            FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>>.Success([]);
-
         public FirewallRuleQueryResult<int> EnableMfwRules() =>
             FirewallRuleQueryResult<int>.Success(0);
 
@@ -291,14 +283,6 @@ public sealed class FirewallDataServiceCacheLifecycleTests
 
             return FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSnapshot>>.Success(_snapshots);
         }
-
-        public FirewallRuleQueryResult<IReadOnlyList<string>> GetRuleNamesByPathAndDirection(
-            string appPath,
-            Directions direction) =>
-            FirewallRuleQueryResult<IReadOnlyList<string>>.Success([]);
-
-        public FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>> GetMfwRules() =>
-            FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>>.Success([]);
 
         public FirewallRuleQueryResult<int> EnableMfwRules() =>
             FirewallRuleQueryResult<int>.Success(0);

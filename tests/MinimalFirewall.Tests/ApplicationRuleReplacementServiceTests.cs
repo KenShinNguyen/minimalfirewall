@@ -355,10 +355,8 @@ public sealed class ApplicationRuleReplacementServiceTests
             return FirewallRuleLifecycleOperationResult.Success();
         }
 
-        public FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>> GetMfwRules() => throw new NotSupportedException();
         public FirewallRuleQueryResult<int> EnableMfwRules() => throw new NotSupportedException();
         public FirewallRuleQueryResult<int> SetGroupEnabled(string groupName, bool isEnabled) => throw new NotSupportedException();
-        public FirewallRuleQueryResult<IReadOnlyList<string>> GetRuleNamesByPathAndDirection(string appPath, Directions direction) => throw new NotSupportedException();
         public FirewallRuleLifecycleOperationResult DeleteByPath(IReadOnlyList<string> appPaths) => throw new NotSupportedException();
         public FirewallRuleLifecycleOperationResult DeleteUwp(IReadOnlyList<string> packageFamilyNames) => throw new NotSupportedException();
         public FirewallRuleLifecycleOperationResult DeleteByName(IReadOnlyList<string> ruleNames) => throw new NotSupportedException();

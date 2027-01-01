@@ -16,21 +16,54 @@ public sealed class FirewallActionsServiceBehaviorTests
 
         using var service = CreateService(backend);
 
-        service.DeleteAdvancedRules(["Rule A"]);
+        service.DeleteAdvancedRules([Listed(backend.Rules[0])]);
 
         Assert.Equal(["Rule B"], backend.Rules.Select(rule => rule.Name));
-        Assert.Contains("DeleteByName", backend.Operations);
+        Assert.Contains("DeleteExact", backend.Operations);
     }
 
     [Fact]
-    public void DeleteAdvancedRules_WhenBackendReturnsFailure_PreservesBackendState()
+    public void DeleteAdvancedRules_KeepsAnotherRuleWithTheSameName()
+    {
+        var backend = new InMemoryFirewallBackend();
+        backend.Seed(
+            Snapshot("Same name") with { ApplicationName = @"C:\Apps\keep.exe" },
+            Snapshot("Same name") with { ApplicationName = @"C:\Apps\delete.exe" });
+
+        using var service = CreateService(backend);
+
+        service.DeleteAdvancedRules([Listed(backend.Rules[1])]);
+
+        Assert.Equal(@"C:\Apps\keep.exe", Assert.Single(backend.Rules).ApplicationName);
+    }
+
+    [Fact]
+    public void DeleteAdvancedRules_ChangedRule_IsDeletedOnlyWhileItsNameIsUnique()
+    {
+        var backend = new InMemoryFirewallBackend();
+        backend.Seed(Snapshot("Unique"), Snapshot("Same name"), Snapshot("Same name") with { Protocol = 6 });
+        var unique = Listed(backend.Rules[0] with { IsEnabled = false });
+        var ambiguous = Listed(backend.Rules[1] with { IsEnabled = false });
+
+        using var service = CreateService(backend);
+
+        Assert.Throws<InvalidOperationException>(() => service.DeleteAdvancedRules([unique, ambiguous]));
+        Assert.Equal(3, backend.Rules.Count);
+
+        service.DeleteAdvancedRules([unique]);
+        Assert.All(backend.Rules, rule => Assert.Equal("Same name", rule.Name));
+        Assert.Equal(2, backend.Rules.Count);
+    }
+
+    [Fact]
+    public void DeleteAdvancedRules_WhenBackendReturnsFailure_PreservesStateAndReportsIt()
     {
         var backend = new InMemoryFirewallBackend { FailMutations = true };
         backend.Seed(Snapshot("Rule A"));
 
         using var service = CreateService(backend);
 
-        service.DeleteAdvancedRules(["Rule A"]);
+        Assert.Throws<InvalidOperationException>(() => service.DeleteAdvancedRules([Listed(backend.Rules[0])]));
 
         Assert.Equal("Rule A", Assert.Single(backend.Rules).Name);
     }
@@ -44,7 +77,7 @@ public sealed class FirewallActionsServiceBehaviorTests
         using var service = CreateService(backend);
 
         var exception = Assert.Throws<InvalidOperationException>(
-            () => service.DeleteAdvancedRules(["Rule A"]));
+            () => service.DeleteAdvancedRules([Listed(backend.Rules[0])]));
 
         Assert.Contains("mutation failure", exception.Message);
         Assert.Equal("Rule A", Assert.Single(backend.Rules).Name);
@@ -118,6 +151,10 @@ public sealed class FirewallActionsServiceBehaviorTests
             backend,
             backend,
             backend);
+
+    /// <summary>The rule as the rule list shows it.</summary>
+    private static AdvancedRuleViewModel Listed(FirewallRuleSnapshot rule) =>
+        FirewallDataService.CreateAdvancedRuleViewModel(rule);
 
     private static FirewallRuleSnapshot Snapshot(
         string name,

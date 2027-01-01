@@ -350,6 +350,7 @@ public record ApplyApplicationRulePayload { public List<string> AppPaths { get; 
 public record ApplyServiceRulePayload { public string ServiceName { get; init; } = ""; public string Action { get; init; } = ""; public string? AppPath { get; init; } }
 public record ApplyUwpRulePayload { public List<UwpApp> UwpApps { get; init; } = []; public string Action { get; init; } = ""; }
 public record DeleteRulesPayload { public List<string> RuleIdentifiers { get; init; } = []; }
+public record DeleteAdvancedRulesPayload { public List<AdvancedRuleViewModel> Rules { get; init; } = []; }
 public record DeleteAllApplicationRulesPayload { public string AppPath { get; init; } = string.Empty; }
 public record ReplaceApplicationRulesPayload
 {

@@ -22,99 +22,92 @@ private static INetFwPolicy2 GetLocalPolicy()
             return (INetFwPolicy2)Activator.CreateInstance(_firewallPolicyType.Value)!;
         }
 
-private static List<string> GetRuleNamesAndRelease(Func<INetFwRule2, bool> predicate)
+/// <summary>
+/// Deletes the rules that match, and only those. Windows removes rules by name and names are not
+/// unique, so collecting names first could delete an unrelated rule that shares one.
+/// </summary>
+private static int DeleteMatchingRules(Func<INetFwRule2, bool> predicate)
         {
-            var matchedNames = new List<string>();
+            var targets = new List<DeletionTarget>();
             INetFwPolicy2 firewallPolicy = GetLocalPolicy();
-            if (firewallPolicy?.Rules == null)
-            {
-                return matchedNames;
-            }
-
-            var comRules = firewallPolicy.Rules;
+            INetFwRules? comRules = null;
             try
             {
+                comRules = firewallPolicy.Rules;
                 foreach (INetFwRule2 rule in comRules)
                 {
+                    bool keep = false;
                     try
                     {
-                        if (rule != null && predicate(rule))
+                        if (Matches(rule, predicate))
                         {
-                            matchedNames.Add(rule.Name);
+                            targets.Add(DeletionTarget.For(rule, WindowsFirewallRuleQueryBackend.CreateSnapshot(rule)));
+                            keep = true;
                         }
-                    }
-                    catch (Exception ex)
-                    {
-                        AppLog.Report($"[WARN] Error checking rule predicate: {ex.Message}");
                     }
                     finally
                     {
-                        if (rule != null)
+                        if (!keep)
                         {
                             Marshal.ReleaseComObject(rule);
                         }
                     }
                 }
+
+                RemoveTargets(comRules, targets);
+                return targets.Count;
             }
             finally
             {
-                if (comRules != null)
-                {
-                    Marshal.ReleaseComObject(comRules);
-                }
-
-                if (firewallPolicy != null)
-                {
-                    Marshal.ReleaseComObject(firewallPolicy);
-                }
+                ReleaseAll(targets, comRules, firewallPolicy);
             }
-            return matchedNames;
         }
 
-private static List<string> ExecuteDeleteAndReturnNames(Func<INetFwRule2, bool> predicate)
+private static bool Matches(INetFwRule2 rule, Func<INetFwRule2, bool> predicate)
         {
-            var rulesToRemove = GetRuleNamesAndRelease(predicate);
-            DeleteRulesByName(rulesToRemove);
-            return rulesToRemove;
+            try
+            {
+                return predicate(rule);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Report($"[WARN] Error checking rule predicate: {ex.Message}");
+                return false;
+            }
         }
 
-public static List<string> DeleteRulesByPath(List<string> appPaths)
+private static void DeleteRulesByPath(IReadOnlyList<string> appPaths)
         {
             if (appPaths.Count == 0)
             {
-                return [];
+                return;
             }
 
             var pathSet = new HashSet<string>(appPaths.Select(PathResolver.NormalizePath), StringComparer.OrdinalIgnoreCase);
 
-            return ExecuteDeleteAndReturnNames(rule =>
+            DeleteMatchingRules(rule =>
                 !string.IsNullOrEmpty(rule.ApplicationName) &&
                 pathSet.Contains(PathResolver.NormalizePath(rule.ApplicationName))
             );
         }
 
-public static List<string> DeleteUwpRules(List<string> packageFamilyNames)
+private static void DeleteUwpRules(IReadOnlyList<string> packageFamilyNames)
         {
             if (packageFamilyNames.Count == 0)
             {
-                return [];
+                return;
             }
 
             var pfnSet = new HashSet<string>(packageFamilyNames, StringComparer.OrdinalIgnoreCase);
 
-            return ExecuteDeleteAndReturnNames(rule =>
-            {
-                if (rule.Description?.StartsWith(MFWConstants.UwpDescriptionPrefix, StringComparison.Ordinal) == true)
-                {
-                    string pfnInRule = rule.Description[MFWConstants.UwpDescriptionPrefix.Length..];
-                    return pfnSet.Contains(pfnInRule);
-                }
-                return false;
-            });
+            DeleteMatchingRules(rule =>
+                rule.Description is { } description &&
+                description.StartsWith(MFWConstants.UwpDescriptionPrefix, StringComparison.Ordinal) &&
+                pfnSet.Contains(description[MFWConstants.UwpDescriptionPrefix.Length..]));
         }
 
 /// <summary>Deletes every rule it can. Returns the errors; a rule that no longer exists is not one.</summary>
-public static List<string> DeleteRulesByName(List<string> ruleNames)
+private static List<string> DeleteRulesByName(List<string> ruleNames)
         {
             var errors = new List<string>();
             if (ruleNames.Count == 0)
@@ -179,42 +172,36 @@ public static List<string> DeleteRulesByName(List<string> ruleNames)
             }
         }
 
-public static List<string> DeleteRulesByDescription(string description)
+private static void DeleteRulesByDescription(string description)
         {
             if (string.IsNullOrEmpty(description))
             {
-                return [];
+                return;
             }
 
-            return ExecuteDeleteAndReturnNames(rule => string.Equals(rule.Description, description, StringComparison.OrdinalIgnoreCase));
+            DeleteMatchingRules(rule => string.Equals(rule.Description, description, StringComparison.OrdinalIgnoreCase));
         }
 
-public static List<string> DeleteRulesByGroup(string groupName)
+private static void DeleteRulesByGroup(string groupName)
         {
             if (string.IsNullOrEmpty(groupName))
             {
-                return [];
+                return;
             }
 
-            return ExecuteDeleteAndReturnNames(rule => string.Equals(rule.Grouping, groupName, StringComparison.OrdinalIgnoreCase));
+            DeleteMatchingRules(rule => string.Equals(rule.Grouping, groupName, StringComparison.OrdinalIgnoreCase));
         }
 
 private static void DeleteAllMfwRulesCore()
         {
-            var rulesToRemove = GetRuleNamesAndRelease(rule =>
+            int deleted = DeleteMatchingRules(rule =>
                 !string.IsNullOrEmpty(rule.Grouping) &&
                 (rule.Grouping.EndsWith(MFWConstants.MfwRuleSuffix) ||
                  rule.Grouping == MFWConstants.MainRuleGroup ||
                  rule.Grouping == MFWConstants.WildcardRuleGroup)
             );
 
-            AppLog.Report($"[INFO] DeleteAllMfwRules: Identified {rulesToRemove.Count} MFW rules for deletion.");
-
-            if (rulesToRemove.Count > 0)
-            {
-                DeleteRulesByName(rulesToRemove);
-                AppLog.Report($"[INFO] DeleteAllMfwRules: Requested deletion of {rulesToRemove.Count} MFW rules.");
-            }
+            AppLog.Report($"[INFO] DeleteAllMfwRules: Deleted {deleted} MFW rules.");
         }
 
 private static void SetRuleEnabledState(string ruleName, bool isEnabled, string callerName)
@@ -301,22 +288,17 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
             : NET_FW_ACTION_.NET_FW_ACTION_ALLOW;
         var conflictingDirection = (NET_FW_RULE_DIRECTION_)newDirection;
 
-        var rulesToRemove = GetRuleNamesAndRelease(rule =>
+        DeleteMatchingRules(rule =>
             string.Equals(rule.serviceName, serviceName, StringComparison.OrdinalIgnoreCase) &&
             (rule.Direction == conflictingDirection || rule.Direction == NET_FW_RULE_DIRECTION_.NET_FW_RULE_DIR_MAX) &&
             rule.Action == conflictingAction);
-
-        if (rulesToRemove.Count > 0)
-        {
-            DeleteRulesByName(rulesToRemove);
-        }
     }
 
     public FirewallRuleLifecycleOperationResult DeleteByPath(IReadOnlyList<string> appPaths)
-        => Execute(() => DeleteRulesByPath([.. appPaths]), "delete rules by path");
+        => Execute(() => DeleteRulesByPath(appPaths), "delete rules by path");
 
     public FirewallRuleLifecycleOperationResult DeleteUwp(IReadOnlyList<string> packageFamilyNames)
-        => Execute(() => DeleteUwpRules([.. packageFamilyNames]), "delete UWP rules");
+        => Execute(() => DeleteUwpRules(packageFamilyNames), "delete UWP rules");
 
     public FirewallRuleLifecycleOperationResult DeleteByName(IReadOnlyList<string> ruleNames)
         => Execute(() =>
@@ -386,7 +368,7 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
         }
 
         var remaining = new List<FirewallRuleSnapshot>(snapshots);
-        var targets = new List<(INetFwRule2 Rule, string OriginalName, string TransactionName, bool IsTemporaryGrant)>();
+        var targets = new List<DeletionTarget>();
         INetFwPolicy2 firewallPolicy = GetLocalPolicy();
         INetFwRules? comRules = null;
 
@@ -403,8 +385,7 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
                     if (index >= 0)
                     {
                         remaining.RemoveAt(index);
-                        var transaction = TemporaryGrantExpiryDefinition.DeletionTransactionIdentity(live, Guid.NewGuid());
-                        targets.Add((rule, live.Name, transaction.Name, transaction.IsTemporaryGrant));
+                        targets.Add(DeletionTarget.For(rule, live));
                         keep = true;
                     }
                 }
@@ -424,71 +405,91 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
                     "Refresh the rule list and try again.");
             }
 
-            var renamed = new List<(INetFwRule2 Rule, string OriginalName, string TransactionName, bool IsTemporaryGrant)>();
-            try
-            {
-                foreach (var target in targets)
-                {
-                    target.Rule.Name = target.TransactionName;
-                    renamed.Add(target);
-                }
-            }
-            catch
-            {
-                foreach (var target in renamed)
-                {
-                    if (target.IsTemporaryGrant) continue; // Keep the scheduled cleanup identity; never revive a removed allowance.
-                    try { target.Rule.Name = target.OriginalName; }
-                    catch (COMException ex) { AppLog.Report($"[ERROR] DeleteExactRules: could not restore name '{target.OriginalName}': {ex.Message}"); }
-                }
-
-                throw;
-            }
-
-            var removed = new List<INetFwRule2>();
-            try
-            {
-                foreach (var target in targets)
-                {
-                    comRules.Remove(target.TransactionName);
-                    removed.Add(target.Rule);
-                }
-            }
-            catch (Exception removalError)
-            {
-                // Restore the original native objects, not reconstructed projections that could
-                // drop Windows-only constraints. Still fail the transaction if restoration succeeded.
-                var failures = new List<string>();
-                foreach (var target in targets)
-                {
-                    // The scheduled cleanup may already have removed this allowance.
-                    // Do not re-add it or mutate a now-expired rule during rollback.
-                    if (target.IsTemporaryGrant) continue;
-                    try
-                    {
-                        target.Rule.Name = target.OriginalName;
-                        if (removed.Contains(target.Rule)) comRules.Add(target.Rule);
-                    }
-                    catch (Exception restoreError) { failures.Add(restoreError.Message); }
-                }
-                if (failures.Count != 0)
-                    throw new InvalidOperationException("Exact removal failed; rollback incomplete: " + string.Join("; ", failures), removalError);
-                throw;
-            }
+            RemoveTargets(comRules, targets);
         }
         finally
         {
+            ReleaseAll(targets, comRules, firewallPolicy);
+        }
+    }
+
+    /// <summary>A live rule to delete, with the unique name it is removed under.</summary>
+    private sealed record DeletionTarget(INetFwRule2 Rule, string OriginalName, string TransactionName, bool IsTemporaryGrant)
+    {
+        internal static DeletionTarget For(INetFwRule2 rule, FirewallRuleSnapshot live)
+        {
+            var transaction = TemporaryGrantExpiryDefinition.DeletionTransactionIdentity(live, Guid.NewGuid());
+            return new(rule, live.Name, transaction.Name, transaction.IsTemporaryGrant);
+        }
+    }
+
+    private static void RemoveTargets(INetFwRules comRules, IReadOnlyList<DeletionTarget> targets)
+    {
+        var renamed = new List<DeletionTarget>();
+        try
+        {
             foreach (var target in targets)
             {
-                Marshal.ReleaseComObject(target.Rule);
+                target.Rule.Name = target.TransactionName;
+                renamed.Add(target);
             }
-
-            if (comRules != null)
-            {
-                Marshal.ReleaseComObject(comRules);
-            }
-
-            Marshal.ReleaseComObject(firewallPolicy);
         }
+        catch
+        {
+            foreach (var target in renamed)
+            {
+                if (target.IsTemporaryGrant) continue; // Keep the scheduled cleanup identity; never revive a removed allowance.
+                try { target.Rule.Name = target.OriginalName; }
+                catch (COMException ex) { AppLog.Report($"[ERROR] DeleteExactRules: could not restore name '{target.OriginalName}': {ex.Message}"); }
+            }
+
+            throw;
+        }
+
+        var removed = new List<INetFwRule2>();
+        try
+        {
+            foreach (var target in targets)
+            {
+                comRules.Remove(target.TransactionName);
+                removed.Add(target.Rule);
+            }
+        }
+        catch (Exception removalError)
+        {
+            // Restore the original native objects, not reconstructed projections that could
+            // drop Windows-only constraints. Still fail the transaction if restoration succeeded.
+            var failures = new List<string>();
+            foreach (var target in targets)
+            {
+                // The scheduled cleanup may already have removed this allowance.
+                // Do not re-add it or mutate a now-expired rule during rollback.
+                if (target.IsTemporaryGrant) continue;
+                try
+                {
+                    target.Rule.Name = target.OriginalName;
+                    if (removed.Contains(target.Rule)) comRules.Add(target.Rule);
+                }
+                catch (Exception restoreError) { failures.Add(restoreError.Message); }
+            }
+            if (failures.Count != 0)
+                throw new InvalidOperationException("Exact removal failed; rollback incomplete: " + string.Join("; ", failures), removalError);
+            throw;
+        }
+    }
+
+    private static void ReleaseAll(List<DeletionTarget> targets, INetFwRules? comRules, INetFwPolicy2 firewallPolicy)
+    {
+        foreach (var target in targets)
+        {
+            Marshal.ReleaseComObject(target.Rule);
+        }
+
+        if (comRules != null)
+        {
+            Marshal.ReleaseComObject(comRules);
+        }
+
+        Marshal.ReleaseComObject(firewallPolicy);
     }
 }

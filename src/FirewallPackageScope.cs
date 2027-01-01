@@ -20,10 +20,8 @@ internal static class FirewallPackageScope
     internal static void RefuseConflictingTargets(
         IReadOnlyList<FirewallRuleSnapshot> rules, Func<FirewallRuleSnapshot, bool> matches)
     {
-        // The legacy replacement code deletes by display name, which is not unique.
-        // Include names of ordinary matched rules when checking for package rules.
-        var names = rules.Where(matches).Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (rules.Any(r => names.Contains(r.Name) && HasScope(r)))
+        // Rules are deleted exactly, not by name, so a package rule that only shares a name is safe.
+        if (rules.Any(r => matches(r) && HasScope(r)))
             throw new NotSupportedException(FirewallRuleCreationMapper.PackageScopeUnavailable);
     }
 }

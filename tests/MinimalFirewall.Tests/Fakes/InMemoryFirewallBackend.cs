@@ -30,7 +30,6 @@ public sealed class InMemoryFirewallBackend :
     public FirewallPolicyState PolicyState { get; set; } = FirewallPolicyState.Allow;
 
     public int SnapshotQueryCalls { get; private set; }
-    public int SummaryQueryCalls { get; private set; }
     public IReadOnlyList<string> Operations => _operations.ToArray();
     public IReadOnlyList<FirewallRuleSnapshot> Rules => _rules.ToArray();
 
@@ -97,26 +96,6 @@ public sealed class InMemoryFirewallBackend :
         return FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSnapshot>>.Success(_rules.ToArray(), SnapshotFailures);
     }
 
-    public FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>> GetMfwRules()
-    {
-        SummaryQueryCalls++;
-        ThrowIfQueryingFails();
-
-        IReadOnlyList<FirewallRuleSummary> result = _rules
-            .Where(rule => MfwRuleGroups.IsMfwGroup(rule.Grouping))
-            .Select(rule => new FirewallRuleSummary(
-                rule.Name,
-                rule.ApplicationName,
-                rule.Grouping,
-                rule.Protocol,
-                !rule.IsAllow,
-                rule.LocalPorts,
-                rule.RemotePorts))
-            .ToArray();
-
-        return FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>>.Success(result);
-    }
-
     public FirewallRuleQueryResult<int> EnableMfwRules()
     {
         Record("EnableMfwRules");
@@ -162,22 +141,6 @@ public sealed class InMemoryFirewallBackend :
         return FirewallRuleQueryResult<int>.Success(changed);
     }
 
-    public FirewallRuleQueryResult<IReadOnlyList<string>> GetRuleNamesByPathAndDirection(
-        string appPath,
-        Directions direction)
-    {
-        ThrowIfQueryingFails();
-
-        IReadOnlyList<string> names = _rules
-            .Where(rule =>
-                string.Equals(rule.ApplicationName, appPath, StringComparison.OrdinalIgnoreCase) &&
-                (((Directions)rule.Direction) & direction) == direction)
-            .Select(rule => rule.Name)
-            .ToArray();
-
-        return FirewallRuleQueryResult<IReadOnlyList<string>>.Success(names);
-    }
-
     public FirewallRuleLifecycleOperationResult DeleteByPath(IReadOnlyList<string> appPaths)
         => DeleteWhere("DeleteByPath", rule => appPaths.Contains(rule.ApplicationName, StringComparer.OrdinalIgnoreCase));
 
@@ -215,13 +178,14 @@ public sealed class InMemoryFirewallBackend :
     public FirewallRuleLifecycleOperationResult DeleteExactRules(IReadOnlyList<FirewallRuleSnapshot> snapshots)
     {
         Record("DeleteExact");
+        ThrowIfMutationThrows();
         if (PartialExactDeletion && snapshots.Count > 0)
         {
             _rules.Remove(snapshots[0]);
             return FirewallRuleLifecycleOperationResult.Failure("Simulated partial removal.");
         }
         var remaining = new List<FirewallRuleSnapshot>(_rules);
-        if (FailExactDeletion || snapshots.Any(snapshot => !remaining.Remove(snapshot)))
+        if (FailExactDeletion || FailMutations || snapshots.Any(snapshot => !remaining.Remove(snapshot)))
             return FirewallRuleLifecycleOperationResult.Failure("Simulated exact deletion failure.");
         _rules.Clear();
         _rules.AddRange(remaining);
