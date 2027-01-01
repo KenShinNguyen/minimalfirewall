@@ -498,6 +498,8 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
         var transactionNames = targets.Select(target => target.TransactionName).ToHashSet(StringComparer.Ordinal);
         for (int attempt = 1; ; attempt++)
         {
+            // A write that was already under way ends within this time.
+            Thread.Sleep(FirewallRuleRemoval.SettleDelay);
             var rules = new List<INetFwRule2>();
             try
             {
@@ -530,7 +532,6 @@ private static void SetRuleEnabledState(string ruleName, bool isEnabled, string 
                 }
 
                 AppLog.Report($"[WARN] Another program restored {restored.Count} deleted firewall rule(s). Removing them again.");
-                Thread.Sleep(FirewallRuleRemoval.RetryDelay);
                 foreach (int index in restored)
                 {
                     string name = live[index].Name;

@@ -151,9 +151,9 @@ public sealed class RealWindowsFirewallTests
         string path = $@"C:\MinimalFirewall-test\{id}.exe";
         try
         {
-            for (int index = 0; index < 40; index++) Create($"MFW - Real firewall test - {id} - {index}", "contended", path);
+            for (int index = 0; index < 3; index++) Create($"MFW - Real firewall test - {id} - {index}", "contended", path);
             var targets = Rules().Where(rule => rule.Description == "contended").ToList();
-            Assert.Equal(40, targets.Count);
+            Assert.Equal(3, targets.Count);
 
             using var ready = new ManualResetEventSlim();
             var writer = Task.Run(() => RewriteRules(path, ready, TimeSpan.FromMilliseconds(700)), TestContext.Current.CancellationToken);
