@@ -101,15 +101,16 @@ public sealed class FirewallConfigTransferCoordinatorTests : IDisposable
     [InlineData(RuleType.UWP, "", "")]
     [InlineData(RuleType.Advanced, "S-1-15-2-123", "")]
     [InlineData(RuleType.Program, "", "UWP App; PFN=Example")]
-    public void PackageScopeIsNeverDroppedOnImportOrCreation(RuleType type, string sid, string description)
+    public void PackageRuleIsSkippedOnImportAndNeverCreatedWithoutItsScope(RuleType type, string sid, string description)
     {
         var rule = new AdvancedRuleViewModel { Name = "test", Direction = Directions.Outgoing,
             Status = "Allow", Protocol = 256, Type = type, LocalAppPackageId = sid, Description = description };
-        var json = JsonSerializer.Serialize(new ExportContainer { AdvancedRules = [rule] },
+        var ordinary = new AdvancedRuleViewModel { Name = "ordinary", Direction = Directions.Outgoing, Status = "Block", Protocol = 6 };
+        var json = JsonSerializer.Serialize(new ExportContainer { AdvancedRules = [rule, ordinary] },
             ExportContainerJsonContext.Default.ExportContainer);
-        Assert.False(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(json, out var result, out var reason));
-        Assert.Null(result);
-        Assert.Contains("package-scoped", reason);
+        Assert.True(FirewallConfigTransferCoordinator.TryDeserializeAndValidate(json, out var result, out _));
+        Assert.Equal("ordinary", Assert.Single(result!.AdvancedRules).Name);
+        Assert.Equal(1, result.SkippedPackageRules);
         Assert.Throws<NotSupportedException>(() => FirewallRuleCreationMapper.FromViewModel(rule, null, null));
     }
 

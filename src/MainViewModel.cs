@@ -515,21 +515,48 @@ namespace MinimalFirewall
             _eventListenerService.ClearPendingNotification(pending.AppPath, pending.Direction);
 
             var payload = new ProcessPendingConnectionPayload { PendingConnection = pending, Decision = decision, TrustPublisher = trustPublisher };
-            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ProcessPendingConnection, payload, $"Processing: {decision} {pending.FileName}"));
             PendingConnections.Remove(pending);
+            DashboardActionProcessed?.Invoke(pending);
 
-            // The queued decision creates svchost rules per service; the Rules tab reads them when opened.
-            // A row for the whole program would show access that was never granted.
-            if ((decision == "Allow" || decision == "Block") && !SharedServiceHost.IsServiceHost(pending.AppPath))
+            _ = ApplyDecisionAsync(payload, $"Processing: {decision} {pending.FileName}", () =>
             {
-                string action = $"{decision} ({pending.Direction})";
-                FirewallActionsService.ParseActionString(action, out Actions parsedAction, out Directions parsedDirection);
+                // The queued decision creates svchost rules per service; the Rules tab reads them when opened.
+                // A row for the whole program would show access that was never granted.
+                if ((decision == "Allow" || decision == "Block") && !SharedServiceHost.IsServiceHost(pending.AppPath))
+                {
+                    string action = $"{decision} ({pending.Direction})";
+                    FirewallActionsService.ParseActionString(action, out Actions parsedAction, out Directions parsedDirection);
 
-                var newAggregatedRule = CreateStandardProgramRule(pending.FileName, pending.AppPath, parsedDirection, parsedAction);
-                AddRuleAndRefresh(newAggregatedRule);
+                    var newAggregatedRule = CreateStandardProgramRule(pending.FileName, pending.AppPath, parsedDirection, parsedAction);
+                    AddRuleAndRefresh(newAggregatedRule);
+                }
+            });
+        }
+
+        /// <summary>
+        /// Carries out the user's decision on a blocked connection. Only a decision that was really
+        /// applied updates the lists; otherwise the connection returns to the dashboard for another
+        /// try, and <see cref="BackgroundFirewallTaskService.UserChangeFailed"/> tells the user why.
+        /// </summary>
+        internal async Task<bool> ApplyDecisionAsync(ProcessPendingConnectionPayload payload, string description, Action? onApplied = null)
+        {
+            try
+            {
+                if (await _backgroundTaskService.EnqueueAndWaitAsync(
+                        FirewallTaskType.ProcessPendingConnection, payload, description, reportFailure: true))
+                {
+                    onApplied?.Invoke();
+                    return true;
+                }
+
+                AddPendingConnection(payload.PendingConnection);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Report($"[ERROR] {description}: {ex}");
             }
 
-            DashboardActionProcessed?.Invoke(pending);
+            return false;
         }
 
         public bool IsBlockAllTrafficEnabled() => _actionsService.IsBlockAllTrafficEnabled();
@@ -637,13 +664,16 @@ namespace MinimalFirewall
 
         public void ProcessTemporaryDashboardAction(PendingConnectionViewModel pending, string decision, TimeSpan duration)
         {
-            _eventListenerService.SnoozeNotificationsForApp(pending.AppPath, duration);
+            _eventListenerService.SnoozeNotificationsForApp(pending.AppPath, TimeSpan.FromSeconds(5));
             _eventListenerService.ClearPendingNotification(pending.AppPath, pending.Direction);
 
             var payload = new ProcessPendingConnectionPayload { PendingConnection = pending, Decision = decision, Duration = duration };
-            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ProcessPendingConnection, payload, $"Processing Temp: {pending.FileName}"));
             PendingConnections.Remove(pending);
             DashboardActionProcessed?.Invoke(pending);
+
+            // Without the allowance the app stays blocked, so its notifications must not go quiet.
+            _ = ApplyDecisionAsync(payload, $"Processing Temp: {pending.FileName}",
+                () => _eventListenerService.SnoozeNotificationsForApp(pending.AppPath, duration));
         }
 
         public async Task ScanForSystemChangesAsync(CancellationToken token, IProgress<int>? progress = null)
@@ -805,7 +835,7 @@ namespace MinimalFirewall
             }
         }
 
-        public void ApplyRuleChange(AggregatedRuleViewModel item, string action)
+        public async Task ApplyRuleChangeAsync(AggregatedRuleViewModel item, string action)
         {
             if (item.UnderlyingRules.Any(TemporaryGrantGuard.IsReserved)) return;
             var firstRule = item.UnderlyingRules.FirstOrDefault();
@@ -817,20 +847,25 @@ namespace MinimalFirewall
             if (item.UnderlyingRules.Any(FirewallRuleCreationMapper.HasPackageScope))
                 return;
 
+            bool applied;
             switch (firstRule.Type)
             {
                 case RuleType.Program:
                     var appPayload = new ApplyApplicationRulePayload { AppPaths = [firstRule.ApplicationName], Action = action };
-                    _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ApplyApplicationRule, appPayload, $"Applying: {action} to {item.Name}"));
+                    applied = await _backgroundTaskService.EnqueueAndWaitAsync(
+                        FirewallTaskType.ApplyApplicationRule, appPayload, $"Applying: {action} to {item.Name}", reportFailure: true);
                     break;
                 case RuleType.Service:
                     var servicePayload = new ApplyServiceRulePayload { ServiceName = firstRule.ServiceName, Action = action };
-                    _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ApplyServiceRule, servicePayload, $"Applying: {action} to Service {item.Name}"));
+                    applied = await _backgroundTaskService.EnqueueAndWaitAsync(
+                        FirewallTaskType.ApplyServiceRule, servicePayload, $"Applying: {action} to Service {item.Name}", reportFailure: true);
                     break;
-                case RuleType.UWP:
-                    // The rule menu reports this limitation; never enqueue or display an optimistic update.
+                default:
+                    // Nothing is changed for other rule types, so nothing may look changed either.
                     return;
             }
+
+            if (!applied) return;
 
             FirewallActionsService.ParseActionString(action, out Actions parsedAction, out Directions parsedDirection);
             var ruleToUpdate = AllAggregatedRules.FirstOrDefault(r => r == item);

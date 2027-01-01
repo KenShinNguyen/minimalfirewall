@@ -110,15 +110,60 @@ public sealed class ServiceHostDecisionTests
     }
 
     [Fact]
-    public void UnknownService_WithoutARemoteAddress_CreatesNothing()
+    public void UnknownService_WithoutARemoteAddress_CreatesNothingAndReportsIt()
     {
         using var scope = new Scope();
         var pending = Pending("");
         pending.RemoteAddress = "";
 
-        scope.Actions.ProcessPendingConnection(pending, "Allow");
+        Assert.Throws<InvalidOperationException>(() => scope.Actions.ProcessPendingConnection(pending, "Allow"));
 
         Assert.Empty(scope.Backend.Rules);
+    }
+
+    [Theory]
+    [InlineData("Allow")]
+    [InlineData("Block")]
+    public async Task Dashboard_FailedDecision_IsReportedAndReturnsToTheListWithoutAPhantomRule(string decision)
+    {
+        using var scope = new Scope();
+        using var viewModel = scope.CreateViewModel();
+        scope.Backend.SnapshotFailures = [new FirewallRuleOperationFailure("Broken vendor rule", new InvalidOperationException())];
+        var pending = Pending("");
+        pending.AppPath = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+        var messages = new List<string>();
+        scope.Tasks.UserChangeFailed += messages.Add;
+
+        bool applied = await viewModel.ApplyDecisionAsync(
+            new ProcessPendingConnectionPayload { PendingConnection = pending, Decision = decision }, "Processing");
+
+        Assert.False(applied);
+        Assert.Contains("Broken vendor rule", Assert.Single(messages));
+        Assert.Same(pending, Assert.Single(viewModel.PendingConnections));
+        Assert.Empty(viewModel.AllAggregatedRules);
+        Assert.Empty(scope.Backend.Rules);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Dashboard_TemporaryAllow_SilencesTheAppOnlyWhenItWasGranted(bool granted)
+    {
+        using var scope = new Scope();
+        using var viewModel = scope.CreateViewModel();
+        if (!granted)
+            scope.Actions.ArmTemporaryExpiry = (_, _, _) => throw new InvalidOperationException("Scheduling refused.");
+        var pending = Pending("Dnscache");
+
+        viewModel.ProcessTemporaryDashboardAction(pending, "TemporaryAllow", TimeSpan.FromHours(1));
+        await scope.Tasks.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        // The short snooze while the decision is applied lasts at most ten seconds.
+        bool IsSilencedForLong() => scope.Listener.SnoozedUntil(pending.AppPath) > DateTime.UtcNow.AddMinutes(30);
+        bool settled = SpinWait.SpinUntil(
+            () => granted ? IsSilencedForLong() : viewModel.PendingConnections.Contains(pending), TimeSpan.FromSeconds(30));
+        Assert.True(settled);
+        Assert.Equal(granted, IsSilencedForLong());
     }
 
     [Fact]
@@ -161,6 +206,7 @@ public sealed class ServiceHostDecisionTests
         private readonly FirewallEventListenerService _listener;
 
         public InMemoryFirewallBackend Backend { get; } = new();
+        public FirewallEventListenerService Listener => _listener;
         public FirewallActionsService Actions { get; }
         public BackgroundFirewallTaskService Tasks { get; }
 

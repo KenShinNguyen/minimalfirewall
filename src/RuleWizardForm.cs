@@ -275,7 +275,7 @@ namespace MinimalFirewall
                 if (dialog.RuleVm != null)
                 {
                     var payload = new CreateAdvancedRulePayload { ViewModel = dialog.RuleVm, InterfaceTypes = dialog.RuleVm.InterfaceTypes, IcmpTypesAndCodes = dialog.RuleVm.IcmpTypesAndCodes };
-                    _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.CreateAdvancedRule, payload));
+                    _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.CreateAdvancedRule, payload) { ReportFailure = true });
                 }
                 DialogResult = DialogResult.OK;
                 Close();
@@ -642,7 +642,7 @@ namespace MinimalFirewall
         private void EnqueueAdvancedRuleTask(AdvancedRuleViewModel viewModel)
         {
             var payload = new CreateAdvancedRulePayload { ViewModel = viewModel, InterfaceTypes = "All", IcmpTypesAndCodes = "" };
-            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.CreateAdvancedRule, payload));
+            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.CreateAdvancedRule, payload) { ReportFailure = true });
         }
         private void CreateRule()
         {
@@ -706,7 +706,7 @@ namespace MinimalFirewall
             }
             string batchAction = $"{_wizardAction} ({_wizardDirection})";
             var batchPayload = new ApplyApplicationRulePayload { AppPaths = executables, Action = batchAction };
-            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ApplyApplicationRule, batchPayload));
+            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ApplyApplicationRule, batchPayload) { ReportFailure = true });
             Messenger.MessageBox($"{executables.Count} rules have been queued for creation.", "Task Queued", MessageBoxButtons.OK, MessageBoxIcon.None);
         }
 
@@ -735,7 +735,7 @@ namespace MinimalFirewall
         private void CreateServiceRule()
         {
             var servicePayload = new ApplyServiceRulePayload { ServiceName = _wizardServiceName, Action = "Block (All)" };
-            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ApplyServiceRule, servicePayload));
+            _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ApplyServiceRule, servicePayload) { ReportFailure = true });
         }
 
         private void CreateFileShareRule()

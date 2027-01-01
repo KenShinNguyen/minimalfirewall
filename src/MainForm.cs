@@ -111,6 +111,7 @@ namespace MinimalFirewall
             // Event Subscriptions
             _backgroundTaskService.QueueCountChanged += OnQueueCountChanged;
             _backgroundTaskService.WildcardRulesChanged += OnWildcardRulesChanged;
+            _backgroundTaskService.UserChangeFailed += OnUserChangeFailed;
             _mainViewModel.PendingConnections.CollectionChanged += PendingConnections_CollectionChanged;
             _mainViewModel.PopupRequired += OnPopupRequired;
             _mainViewModel.RulePopupRequired += OnRulePopupRequired;
@@ -826,7 +827,7 @@ namespace MinimalFirewall
                                    notifier.TemporaryDuration : default,
                         TrustPublisher = notifier.TrustPublisher
                     };
-                    _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.ProcessPendingConnection, payload));
+                    _ = _mainViewModel.ApplyDecisionAsync(payload, $"Processing: {payload.Decision} {pending.FileName}");
 
                     lock (_popupLock)
                     {
@@ -888,6 +889,30 @@ namespace MinimalFirewall
                 {
                     BeginInvoke(new Action(ProcessNextPopup));
                 }
+            }
+        }
+
+        // Posted, not sent: the message box must not hold up the worker that applies firewall changes.
+        private void OnUserChangeFailed(string message)
+        {
+            if (_isWindowsShuttingDown || IsDisposed || Disposing || !IsHandleCreated)
+            {
+                return;
+            }
+
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    if (!IsDisposed && !Disposing)
+                    {
+                        Messenger.MessageBox(message, "Firewall Rule Not Changed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                }));
+            }
+            catch (InvalidOperationException)
+            {
+                // The window closed in the meantime; the failure is in the log.
             }
         }
 
@@ -1233,6 +1258,7 @@ namespace MinimalFirewall
                 _mainViewModel.LockdownHealthProblem -= OnLockdownHealthProblem;
                 _backgroundTaskService.QueueCountChanged -= OnQueueCountChanged;
                 _backgroundTaskService.WildcardRulesChanged -= OnWildcardRulesChanged;
+                _backgroundTaskService.UserChangeFailed -= OnUserChangeFailed;
                 Application.Exit();
             }
         }

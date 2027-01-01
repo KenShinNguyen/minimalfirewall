@@ -401,6 +401,51 @@ public sealed class JsonImportExportTests
         Assert.Single(wild.GetRules());
     }
 
+    private static AdvancedRuleViewModel StoreRule() => new()
+    {
+        Name = "MFW - Store", Description = MFWConstants.UwpDescriptionPrefix + "Contoso_123", Type = RuleType.UWP,
+        Grouping = MFWConstants.MainRuleGroup, Status = "Allow", IsEnabled = true, Direction = Directions.Outgoing, Protocol = 256
+    };
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Import_BackupWithStoreRule_RestoresTheRestAndKeepsTheLiveStoreRule(bool replace)
+    {
+        var backend = new InMemoryFirewallBackend();
+        var original = OldRule();
+        var liveStore = OldRule("MFW - Live store") with { Description = MFWConstants.UwpDescriptionPrefix + "Contoso_123" };
+        backend.Seed(original, liveStore);
+        using var wild = CreateWildcardService();
+        using var actions = CreateActionsService(backend, wild);
+        using var queue = new BackgroundFirewallTaskService(actions, new UserActivityLogger(), wild, CreateDataService(backend, wild));
+        actions.BackgroundTaskService = queue;
+
+        await actions.ImportRulesAsync(ImportJson(StoreRule(), ImportRule("New")), replace);
+
+        Assert.Contains(liveStore, backend.Rules);
+        Assert.Contains(backend.Rules, rule => rule.Name == "MFW - New");
+        Assert.DoesNotContain(backend.Rules, rule => rule.Name == "MFW - Store");
+        Assert.Equal(!replace, backend.Rules.Contains(original));
+    }
+
+    [Fact]
+    public async Task Replace_BackupWithOnlyStoreRules_DoesNotDeleteCurrentRules()
+    {
+        var backend = new InMemoryFirewallBackend();
+        var original = OldRule();
+        backend.Seed(original);
+        using var wild = CreateWildcardService();
+        using var actions = CreateActionsService(backend, wild);
+        using var queue = new BackgroundFirewallTaskService(actions, new UserActivityLogger(), wild, CreateDataService(backend, wild));
+        actions.BackgroundTaskService = queue;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => actions.ImportRulesAsync(ImportJson(StoreRule()), true));
+
+        Assert.Equal(original, Assert.Single(backend.Rules));
+        Assert.Empty(backend.Operations);
+    }
+
     [Fact]
     public async Task Replace_PostDeleteReadFailure_KeepsStagedPolicyWithoutClaimingSuccess()
     {
