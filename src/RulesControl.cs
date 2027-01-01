@@ -282,7 +282,7 @@ namespace MinimalFirewall
             }
         }
 
-        private void ApplyRuleMenuItem_Click(object sender, EventArgs e)
+        private async void ApplyRuleMenuItem_Click(object sender, EventArgs e)
         {
             if (sender is not ToolStripMenuItem menuItem || menuItem.Tag?.ToString() is not string action) return;
 
@@ -293,9 +293,16 @@ namespace MinimalFirewall
                 ShowPackageScopeUnavailable();
                 return;
             }
-            foreach (var item in selected)
+            try
             {
-                _mainViewModel.ApplyRuleChange(item, action);
+                foreach (var item in selected)
+                {
+                    await _mainViewModel.ApplyRuleChangeAsync(item, action);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed) Messenger.MessageBox(ex.Message, "Rule Not Changed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 

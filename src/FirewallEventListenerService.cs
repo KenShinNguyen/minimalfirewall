@@ -894,6 +894,9 @@ namespace MinimalFirewall
             _snoozedApps.AddOrUpdate(appPath, until, (_, current) => current > until ? current : until);
         }
 
+        internal DateTime SnoozedUntil(string appPath) =>
+            _snoozedApps.TryGetValue(appPath, out DateTime until) ? until : DateTime.MinValue;
+
         internal bool IsSnoozed(string appPath)
         {
             if (!_snoozedApps.TryGetValue(appPath, out DateTime snoozeUntil))

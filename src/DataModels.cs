@@ -22,6 +22,10 @@ public class ExportContainer
         get => _wildcardRules;
         set => _wildcardRules = value ?? [];
     }
+
+    /// <summary>Microsoft Store rules left out while reading a backup; they cannot be recreated safely.</summary>
+    [JsonIgnore]
+    public int SkippedPackageRules { get; set; }
 }
 
 public enum SearchMode { Name, Path }
@@ -324,6 +328,8 @@ public class FirewallTask
     public string Description { get; set; }
     /// <summary>Completed when the task ends: true if it succeeded, false if it failed or never ran.</summary>
     internal TaskCompletionSource<bool>? Completion { get; init; }
+    /// <summary>The user asked for this change, so a failure must be shown and not only logged.</summary>
+    internal bool ReportFailure { get; init; }
 
     public FirewallTask(FirewallTaskType taskType, object payload, string description = "Processing...")
     {

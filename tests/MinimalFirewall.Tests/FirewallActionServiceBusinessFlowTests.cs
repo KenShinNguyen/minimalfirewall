@@ -54,16 +54,52 @@ public sealed class FirewallActionServiceBusinessFlowTests
     }
 
     [Fact]
-    public void ApplyApplicationRuleChange_WhenQueryFails_DoesNotMutateRules()
+    public void ApplyApplicationRuleChange_WhenQueryFails_ReportsItAndDoesNotMutateRules()
     {
         var backend = new InMemoryFirewallBackend { ThrowOnQuery = true };
         using var service = CreateService(backend);
 
-        service.ApplyApplicationRuleChange(
+        Assert.Throws<InvalidOperationException>(() => service.ApplyApplicationRuleChange(
             [@"C:\Program Files\WindowsApps\Contoso.App\app.exe"],
-            "Allow Outbound");
+            "Allow Outbound"));
 
         Assert.Empty(backend.Rules);
+        Assert.Empty(backend.Operations);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RuleChange_WithAnUnreadableRule_NamesItInsteadOfReturningQuietly(bool forService)
+    {
+        var backend = new InMemoryFirewallBackend
+        {
+            SnapshotFailures = [new FirewallRuleOperationFailure("Broken vendor rule", new InvalidOperationException())]
+        };
+        using var service = CreateService(backend);
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+        {
+            if (forService) service.ApplyServiceRuleChange("Dnscache", "Block (Outgoing)");
+            else service.ApplyApplicationRuleChange([@"C:\Program Files\WindowsApps\Contoso.App\app.exe"], "Block (Outgoing)");
+        });
+
+        Assert.Contains("Broken vendor rule", error.Message);
+        Assert.Empty(backend.Operations);
+    }
+
+    [Fact]
+    public void ApplyApplicationRuleChange_MissingProgram_IsReportedButDoesNotStopTheOthers()
+    {
+        var backend = new InMemoryFirewallBackend();
+        using var service = CreateService(backend);
+        string missing = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "gone.exe");
+
+        var error = Assert.Throws<InvalidOperationException>(() => service.ApplyApplicationRuleChange(
+            [missing, @"C:\Program Files\WindowsApps\Contoso.App\app.exe"], "Block (Outgoing)"));
+
+        Assert.Contains("gone.exe", error.Message);
+        Assert.Equal(@"C:\Program Files\WindowsApps\Contoso.App\app.exe", Assert.Single(backend.Rules).ApplicationName);
     }
 
     [Theory]
@@ -233,6 +269,77 @@ public sealed class FirewallActionServiceBusinessFlowTests
         Assert.Equal("edited", Assert.Single(backend.Rules).Description);
         Assert.Contains("DeleteExact", backend.Operations);
         Assert.DoesNotContain("DeleteByName", backend.Operations);
+    }
+
+    [Fact]
+    public void AdvancedEdit_WhenTheNewRuleCannotBeCreated_KeepsTheOriginal()
+    {
+        var original = EditableRule();
+        var backend = new InMemoryFirewallBackend { FailImportName = original.Name };
+        backend.Seed(original);
+        using var service = CreateService(backend);
+        var updated = FirewallDataService.CreateAdvancedRuleViewModel(original);
+        updated.RemoteAddresses = "203.0.113.9";
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            service.ReplaceAdvancedRules([FirewallDataService.CreateAdvancedRuleViewModel(original)], updated));
+
+        Assert.Contains("original rules were kept", error.Message);
+        Assert.Equal(original, Assert.Single(backend.Rules));
+        Assert.DoesNotContain("DeleteExact", backend.Operations);
+    }
+
+    [Fact]
+    public void AdvancedEdit_WhenTheSecondDirectionFails_RemovesTheFirstAndKeepsTheOriginal()
+    {
+        var original = EditableRule();
+        var backend = new InMemoryFirewallBackend { FailImportName = original.Name + " - Outgoing" };
+        backend.Seed(original);
+        using var service = CreateService(backend);
+        var updated = FirewallDataService.CreateAdvancedRuleViewModel(original);
+        updated.Direction = Directions.Incoming | Directions.Outgoing;
+
+        Assert.Throws<InvalidOperationException>(() =>
+            service.ReplaceAdvancedRules([FirewallDataService.CreateAdvancedRuleViewModel(original)], updated));
+
+        Assert.Equal(original, Assert.Single(backend.Rules));
+    }
+
+    [Fact]
+    public void AdvancedEdit_WhenTheOldRuleIsGoneButRemovalFails_KeepsTheNewRule()
+    {
+        var original = EditableRule();
+        var backend = new InMemoryFirewallBackend { PartialExactDeletion = true };
+        backend.Seed(original);
+        using var service = CreateService(backend);
+        var updated = FirewallDataService.CreateAdvancedRuleViewModel(original);
+        updated.Description = "edited";
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            service.ReplaceAdvancedRules([FirewallDataService.CreateAdvancedRuleViewModel(original)], updated));
+
+        Assert.Contains("new rules were kept", error.Message);
+        Assert.Equal("edited", Assert.Single(backend.Rules).Description);
+    }
+
+    [Fact]
+    public void AdvancedEdit_ToAllow_AlsoRemovesTheGeneralBlockOfThatProgram()
+    {
+        const string path = @"C:\Program Files\WindowsApps\Contoso.App\app.exe";
+        var original = EditableRule() with { ApplicationName = path, Protocol = 6 };
+        var generalBlock = EditableRule() with { Name = "MFW - app", ApplicationName = path };
+        var otherProgram = generalBlock with { Name = "MFW - other", ApplicationName = @"C:\other.exe" };
+        var backend = new InMemoryFirewallBackend();
+        backend.Seed(original, generalBlock, otherProgram);
+        using var service = CreateService(backend);
+        var updated = FirewallDataService.CreateAdvancedRuleViewModel(original);
+        updated.Status = "Allow";
+
+        service.ReplaceAdvancedRules([FirewallDataService.CreateAdvancedRuleViewModel(original)], updated);
+
+        Assert.Equal(2, backend.Rules.Count);
+        Assert.Contains(otherProgram, backend.Rules);
+        Assert.Contains(backend.Rules, rule => rule.Name == original.Name && rule.IsAllow);
     }
 
     private static FirewallActionsService CreateService(InMemoryFirewallBackend backend)

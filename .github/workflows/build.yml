@@ -58,6 +58,9 @@ jobs:
       # Keep the same x64 platform so dotnet test resolves the MSBuild output
       # under bin\\x64\\Release.
       - name: Unit tests
+        env:
+          # Also run the tests that add and remove rules in this runner's real Windows Firewall.
+          MFW_REAL_FIREWALL_TESTS: "1"
         run: dotnet test tests/MinimalFirewall.Tests/MinimalFirewall.Tests.csproj --no-build --no-restore --configuration Release --property:Platform=x64 --settings .github/coverage.runsettings --results-directory TestResults --collect:"Code Coverage;Format=Cobertura" --logger "console;verbosity=normal" --blame-hang-timeout 10m
 
       - name: Summarize code coverage

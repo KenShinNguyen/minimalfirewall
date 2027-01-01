@@ -62,6 +62,8 @@ namespace MinimalFirewall
         public event Action<int>? QueueCountChanged;
         public event Action<string>? StatusChanged;
         public event Action? WildcardRulesChanged;
+        /// <summary>A change the user asked for failed. Raised on the worker thread: do not block in it.</summary>
+        internal event Action<string>? UserChangeFailed;
 
         public BackgroundFirewallTaskService(
             FirewallActionsService actionsService,
@@ -86,12 +88,13 @@ namespace MinimalFirewall
         internal Task<bool> ApplyWildcardMatchAsync(ApplyWildcardMatchPayload payload) =>
             EnqueueAndWaitAsync(FirewallTaskType.ApplyWildcardMatch, payload, "Applying wildcard match...");
 
-        internal async Task<bool> EnqueueAndWaitAsync(FirewallTaskType type, object payload, string description)
+        internal async Task<bool> EnqueueAndWaitAsync(FirewallTaskType type, object payload, string description, bool reportFailure = false)
         {
             var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             EnqueueTask(new FirewallTask(type, payload, description)
             {
-                Completion = completion
+                Completion = completion,
+                ReportFailure = reportFailure
             });
 
             try
@@ -220,6 +223,7 @@ namespace MinimalFirewall
             catch (InvalidComObjectException invComEx)
             {
                 _activityLogger.LogException($"BackgroundTask-{task.TaskType}-InvalidCOM", invComEx);
+                RecordOperationFailure(task, invComEx);
             }
             catch (Exception ex)
             {
@@ -267,6 +271,10 @@ namespace MinimalFirewall
                 ? exception.Message
                 : $"{task.Description}: {exception.Message}";
             Volatile.Write(ref _lastOperationFailure, message);
+            if (task.ReportFailure)
+            {
+                SafeInvoke(UserChangeFailed, message, nameof(UserChangeFailed));
+            }
         }
 
         public Task WhenIdleAsync()

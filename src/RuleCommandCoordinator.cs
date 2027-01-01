@@ -44,7 +44,7 @@ namespace MinimalFirewall
                 new FirewallTask(
                     FirewallTaskType.CreateAdvancedRule,
                     payload,
-                    $"Creating rule: {viewModel.Name}"));
+                    $"Creating rule: {viewModel.Name}") { ReportFailure = true });
         }
 
         internal void EnqueueApplyApplicationRule(string appPath, string action)
@@ -62,7 +62,7 @@ namespace MinimalFirewall
                 new FirewallTask(
                     FirewallTaskType.ApplyApplicationRule,
                     payload,
-                    $"Applying {action} to {Path.GetFileName(appPath)}"));
+                    $"Applying {action} to {Path.GetFileName(appPath)}") { ReportFailure = true });
         }
     }
 }

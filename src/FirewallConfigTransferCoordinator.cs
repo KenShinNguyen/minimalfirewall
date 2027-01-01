@@ -11,7 +11,8 @@ internal sealed record FirewallConfigImportPreview(
     int AdvancedRuleCount,
     int AllowRuleCount,
     int WildcardRuleCount,
-    int AllProgramsAllowRuleCount = 0);
+    int AllProgramsAllowRuleCount = 0,
+    int SkippedPackageRuleCount = 0);
 
 /// <summary>
 /// Owns the file-system and validation boundary for user-selected firewall backups.
@@ -90,7 +91,8 @@ internal sealed class FirewallConfigTransferCoordinator
                 "Allow",
                 StringComparison.OrdinalIgnoreCase)),
             container.WildcardRules.Count,
-            advancedRules.Count(IsAllProgramsAllowRule));
+            advancedRules.Count(IsAllProgramsAllowRule),
+            container.SkippedPackageRules);
     }
 
     /// <summary>An Allow rule tied to no program, service or package opens its ports for every application.</summary>
@@ -150,8 +152,8 @@ internal sealed class FirewallConfigTransferCoordinator
     private const int AnyProtocol = 256;
 
     /// <summary>
-    /// Checks the fields Windows would reject when the rule is created. Replace deletes the
-    /// current rules first, so a value that fails only at creation time would lose rules.
+    /// Checks the fields Windows would reject when the rule is created, so a bad backup is
+    /// refused before any firewall rule is touched.
     /// </summary>
     private static bool TryValidateTraffic(
         int protocol,
@@ -348,11 +350,11 @@ internal sealed class FirewallConfigTransferCoordinator
                 container = null;
                 return false;
             }
+            // Left out below: creating it would drop the package limit and apply it to every
+            // program. One such rule must not make the rest of the backup unusable.
             if (FirewallRuleCreationMapper.HasPackageScope(rule))
             {
-                failureReason = $"Advanced rule #{index + 1}: {FirewallRuleCreationMapper.PackageScopeUnavailable}";
-                container = null;
-                return false;
+                continue;
             }
 
             // Older exported backups may omit Status. The existing rule-creation path
@@ -387,6 +389,8 @@ internal sealed class FirewallConfigTransferCoordinator
             // Rule creation expects the canonical form; preview must agree with what is applied.
             rule.Status = string.Equals(rule.Status, "Allow", StringComparison.OrdinalIgnoreCase) ? "Allow" : "Block";
         }
+
+        container.SkippedPackageRules = container.AdvancedRules.RemoveAll(FirewallRuleCreationMapper.HasPackageScope);
 
         for (int index = 0; index < container.WildcardRules.Count; index++)
         {

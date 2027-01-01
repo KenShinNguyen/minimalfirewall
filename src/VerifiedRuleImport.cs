@@ -15,7 +15,9 @@ internal sealed class VerifiedRuleImport(IFirewallRuleQueryBackend query, IFirew
         name.StartsWith(FirewallActionsService.TemporaryRulePrefix, StringComparison.OrdinalIgnoreCase) ||
         name.StartsWith(FirewallActionsService.SystemRulePrefix, StringComparison.OrdinalIgnoreCase);
 
-    private static bool Eligible(FirewallRuleSnapshot rule) => MfwRuleGroups.IsMfwGroup(rule.Grouping) && !Protected(rule.Name);
+    // Microsoft Store rules cannot be recreated, so an import must leave existing ones alone.
+    private static bool Eligible(FirewallRuleSnapshot rule) =>
+        MfwRuleGroups.IsMfwGroup(rule.Grouping) && !Protected(rule.Name) && !FirewallPackageScope.HasScope(rule);
 
     private List<FirewallRuleSnapshot> Read()
     {
@@ -26,7 +28,7 @@ internal sealed class VerifiedRuleImport(IFirewallRuleQueryBackend query, IFirew
     }
 
     // Multiset subtraction: rules with identical names can have entirely different meanings.
-    private static List<FirewallRuleSnapshot> ExceptCopies(IEnumerable<FirewallRuleSnapshot> left, IEnumerable<FirewallRuleSnapshot> right)
+    internal static List<FirewallRuleSnapshot> ExceptCopies(IEnumerable<FirewallRuleSnapshot> left, IEnumerable<FirewallRuleSnapshot> right)
     {
         var counts = right.CountBy(r => r).ToDictionary(kv => kv.Key, kv => kv.Value);
         var missing = new List<FirewallRuleSnapshot>();
@@ -73,6 +75,10 @@ internal sealed class VerifiedRuleImport(IFirewallRuleQueryBackend query, IFirew
 
     internal void Apply(ExportContainer data, bool replace)
     {
+        // Everything usable was skipped: replacing would only delete the current rules.
+        if (replace && data.SkippedPackageRules > 0 && data.AdvancedRules.Count == 0 && data.WildcardRules.Count == 0)
+            throw new InvalidDataException("This backup only contains Microsoft Store rules, which cannot be restored. No rules were changed.");
+
         var plan = Plan(data);
         var priorWild = wildcards.GetRules();
         var nextWild = replace ? new List<WildcardRule>() : priorWild.ToList();
@@ -86,8 +92,6 @@ internal sealed class VerifiedRuleImport(IFirewallRuleQueryBackend query, IFirew
         }
 
         var originals = Read();
-        if (replace && originals.Any(FirewallPackageScope.HasScope))
-            throw new NotSupportedException(FirewallRuleCreationMapper.PackageScopeUnavailable);
         var receipts = new HashSet<FirewallRuleSnapshot>();
         bool wildWritten = false;
         bool removingOriginals = false;

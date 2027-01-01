@@ -975,11 +975,21 @@ namespace MinimalFirewall
                     saveDialog.FileName,
                     _actionsService.ExportAllMfwRulesAsync);
 
-                Messenger.MessageBox(
-                    "All rules have been successfully exported.",
-                    "Export Complete",
-                    MessageBoxButtons.OK,
-                    MsgIcon.Success);
+                // Read the file back the way an import would: whatever cannot be restored must be
+                // known now, not when the backup is needed.
+                string limitation = await DescribeBackupLimitationAsync(saveDialog.FileName);
+                if (limitation.Length == 0)
+                {
+                    Messenger.MessageBox(
+                        "All rules have been successfully exported.",
+                        "Export Complete",
+                        MessageBoxButtons.OK,
+                        MsgIcon.Success);
+                }
+                else
+                {
+                    Messenger.MessageBox(limitation, "Export Complete", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
             catch (Exception ex)
             {
@@ -993,6 +1003,22 @@ namespace MinimalFirewall
                     "Export Error",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
+            }
+        }
+
+        private async Task<string> DescribeBackupLimitationAsync(string fileName)
+        {
+            try
+            {
+                var preview = await _transferCoordinator.ReadImportPreviewAsync(fileName);
+                return preview.SkippedPackageRuleCount == 0
+                    ? string.Empty
+                    : $"The rules were exported, but {preview.SkippedPackageRuleCount} Microsoft Store rule(s) cannot be restored from this file. " +
+                      "An import will skip them and restore the rest.";
+            }
+            catch (InvalidDataException ex)
+            {
+                return "The rules were exported, but this file cannot be imported again:\n" + ex.Message;
             }
         }
 
@@ -1020,7 +1046,10 @@ namespace MinimalFirewall
                     (preview.AllProgramsAllowRuleCount > 0
                         ? $"\n\nWarning: {preview.AllProgramsAllowRuleCount} Allow rule(s) name no program or service, so they open their ports for EVERY application."
                         : string.Empty) +
-                    (replace ? "\nEligible Minimal Firewall rules and wildcard definitions will be replaced. System, temporary and Block All rules are preserved." : string.Empty) +
+                    (preview.SkippedPackageRuleCount > 0
+                        ? $"\n\n{preview.SkippedPackageRuleCount} Microsoft Store rule(s) in this file will be skipped: they cannot be recreated safely."
+                        : string.Empty) +
+                    (replace ? "\nEligible Minimal Firewall rules and wildcard definitions will be replaced. System, temporary, Microsoft Store and Block All rules are preserved." : string.Empty) +
                     "\n\nOnly import files you created yourself or fully trust — imported Allow rules open network access for the programs they list.\n\nContinue?";
 
                 var proceed = Messenger.MessageBox(
@@ -1045,6 +1074,10 @@ namespace MinimalFirewall
                 string successMsg = replace
                     ? "The selected rules were replaced and verified."
                     : "Rules have been successfully imported and added.";
+                if (preview.SkippedPackageRuleCount > 0)
+                {
+                    successMsg += $"\n\n{preview.SkippedPackageRuleCount} Microsoft Store rule(s) were skipped.";
+                }
                 Messenger.MessageBox(successMsg, "Import Complete", MessageBoxButtons.OK, MsgIcon.Success);
             }
             catch (Exception ex)
@@ -1070,7 +1103,7 @@ namespace MinimalFirewall
         private async void ImportReplaceButton_Click(object? sender, EventArgs e)
         {
             var confirmResult = Messenger.MessageBox(
-                "Replace eligible Minimal Firewall rules and wildcard definitions? System, temporary and Block All rules are preserved. Export a backup first.\n\nAre you sure you want to continue?",
+                "Replace eligible Minimal Firewall rules and wildcard definitions? System, temporary, Microsoft Store and Block All rules are preserved. Export a backup first.\n\nAre you sure you want to continue?",
                 "Confirm Replace", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
 
             if (confirmResult == DialogResult.Yes)

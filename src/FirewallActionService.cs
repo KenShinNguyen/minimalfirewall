@@ -396,30 +396,29 @@ namespace MinimalFirewall
             }
         }
 
-        private bool VerifyUnscopedMutationTargets(Func<FirewallRuleSnapshot, bool> matches)
+        /// <summary>
+        /// Throws before anything is changed when the targets cannot be verified. Returning quietly
+        /// would make the caller's task count as successful and show a rule that does not exist.
+        /// </summary>
+        private void VerifyUnscopedMutationTargets(Func<FirewallRuleSnapshot, bool> matches)
         {
-            try
+            var snapshot = _ruleQueryBackend.GetAllRuleSnapshots();
+            if (!snapshot.Succeeded || snapshot.Value == null || snapshot.RuleFailures.Count != 0)
             {
-                var snapshot = _ruleQueryBackend.GetAllRuleSnapshots();
-                if (!snapshot.Succeeded || snapshot.Value == null || snapshot.RuleFailures.Count != 0)
-                {
-                    LogQueryFailure(snapshot, "Cannot verify complete firewall rule targets. No rules changed.");
-                    LogRuleFailures(snapshot, "Cannot verify firewall rule target");
-                    return false;
-                }
+                LogQueryFailure(snapshot, "Cannot verify complete firewall rule targets. No rules changed.");
+                LogRuleFailures(snapshot, "Cannot verify firewall rule target");
+                throw new InvalidOperationException(DescribeIncompleteInventory(snapshot), snapshot.Exception);
+            }
 
-                FirewallPackageScope.RefuseConflictingTargets(snapshot.Value, matches);
-                return true;
-            }
-            catch (NotSupportedException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                activityLogger.LogException("Cannot verify complete firewall rule targets. No rules changed.", ex);
-                return false;
-            }
+            FirewallPackageScope.RefuseConflictingTargets(snapshot.Value, matches);
+        }
+
+        private static string DescribeIncompleteInventory<T>(FirewallRuleQueryResult<T> snapshot)
+        {
+            string unreadable = string.Join(", ", snapshot.RuleFailures.Take(3).Select(failure => $"'{failure.RuleName}'"));
+            return "Windows Firewall rules could not be read completely, so no rules were changed." +
+                (unreadable.Length > 0 ? $" Unreadable: {unreadable}." : string.Empty) +
+                (string.IsNullOrWhiteSpace(snapshot.Error) ? string.Empty : $" {snapshot.Error}");
         }
 
         private void FindAndQueueDeleteForGeneralBlockRule(string appPath)
@@ -460,7 +459,8 @@ namespace MinimalFirewall
                 if (!result.Succeeded)
                 {
                     LogLifecycleFailure(result, $"Auto-deleting rules for {appPath} failed.");
-                    return;
+                    // Block wins over Allow: the new rule would have no effect.
+                    throw new InvalidOperationException($"The existing block rule for {appPath} could not be removed. {result.Error}", result.Exception);
                 }
 
                 foreach (var name in rulesToDelete)
@@ -474,32 +474,26 @@ namespace MinimalFirewall
         {
             if (appPaths == null) return;
 
-            var normalizedAppPaths = appPaths.Select(PathResolver.NormalizePath).Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var normalizedAppPaths = appPaths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(PathResolver.NormalizePath).Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (normalizedAppPaths.Count == 0) return;
-            if (!VerifyUnscopedMutationTargets(r => normalizedAppPaths.Contains(
-                    PathResolver.NormalizePath(r.ApplicationName), StringComparer.OrdinalIgnoreCase)))
-                return;
+            VerifyUnscopedMutationTargets(r => normalizedAppPaths.Contains(
+                PathResolver.NormalizePath(r.ApplicationName), StringComparer.OrdinalIgnoreCase));
             if (action.StartsWith("Allow", StringComparison.OrdinalIgnoreCase))
             {
-                try
+                foreach (var appPath in normalizedAppPaths)
                 {
-                    foreach (var appPath in normalizedAppPaths)
-                    {
-                        FindAndQueueDeleteForGeneralBlockRule(appPath);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    activityLogger.LogException("ApplyApplicationRuleChange preflight query failed.", ex);
-                    return;
+                    FindAndQueueDeleteForGeneralBlockRule(appPath);
                 }
             }
 
+            // One program that cannot be handled must not stop the others, but it must be reported.
+            var failures = new List<string>();
             foreach (var appPath in normalizedAppPaths)
             {
                 if (!File.Exists(appPath) && !appPath.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase) && !appPath.Contains("SystemApps", StringComparison.OrdinalIgnoreCase))
                 {
                     activityLogger.LogDebug($"[Validation] Skipped creating rule for non-existent path: {appPath}");
+                    failures.Add($"The program no longer exists: {appPath}");
                     continue;
                 }
 
@@ -539,7 +533,7 @@ namespace MinimalFirewall
                 catch (Exception ex)
                 {
                     activityLogger.LogException($"ApplyApplicationRuleChange query failed for '{appPath}'.", ex);
-                    return;
+                    throw;
                 }
 
                 if (rulesToRemove.Count != 0)
@@ -548,6 +542,7 @@ namespace MinimalFirewall
                     if (!deleteResult.Succeeded)
                     {
                         LogLifecycleFailure(deleteResult, $"Delete conflicting application rules for {appPath} failed.");
+                        failures.Add($"The existing rules for {appPath} could not be removed. {deleteResult.Error}");
                         continue;
                     }
                 }
@@ -574,6 +569,14 @@ namespace MinimalFirewall
                 ApplyRuleAction(appName, action, createRule);
 
                 activityLogger.LogChange("Rule Changed", action + " for " + appPath);
+            }
+
+            if (failures.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    $"{failures.Count} of {normalizedAppPaths.Count} program(s) could not be changed:\n" +
+                    string.Join("\n", failures.Take(5)) +
+                    (failures.Count > 5 ? $"\n...and {failures.Count - 5} more." : string.Empty));
             }
         }
 
@@ -605,18 +608,19 @@ namespace MinimalFirewall
                 return;
             }
 
-            if (!VerifyUnscopedMutationTargets(r => string.Equals(r.ServiceName, serviceName,
-                    StringComparison.OrdinalIgnoreCase)))
-                return;
+            VerifyUnscopedMutationTargets(r => string.Equals(r.ServiceName, serviceName, StringComparison.OrdinalIgnoreCase));
 
             // DeleteConflictingServiceRules deletes the matched rules itself.
-            if (parsedDirection.HasFlag(Directions.Incoming))
+            foreach (var conflictDirection in new[] { Directions.Incoming, Directions.Outgoing })
             {
-                _ruleLifecycleBackend.DeleteConflictingServiceRules(serviceName, parsedAction, Directions.Incoming);
-            }
-            if (parsedDirection.HasFlag(Directions.Outgoing))
-            {
-                _ruleLifecycleBackend.DeleteConflictingServiceRules(serviceName, parsedAction, Directions.Outgoing);
+                if (!parsedDirection.HasFlag(conflictDirection)) continue;
+
+                var deletion = _ruleLifecycleBackend.DeleteConflictingServiceRules(serviceName, parsedAction, conflictDirection);
+                if (!deletion.Succeeded)
+                {
+                    LogLifecycleFailure(deletion, $"Delete conflicting service rules for {serviceName} failed.");
+                    throw new InvalidOperationException($"The existing rules for service {serviceName} could not be removed. {deletion.Error}", deletion.Exception);
+                }
             }
 
             ProcessTcpAndUdpRules(parsedDirection, (dir, proto, suffix) =>
@@ -1537,8 +1541,8 @@ namespace MinimalFirewall
             if (createsRule && !string.IsNullOrEmpty(pending.ServiceName) &&
                 SharedServiceHost.ServicesForDecision(pending).Count == 0)
             {
-                activityLogger.LogDebug($"[Warning] Not applying '{decision}' to all services of a shared svchost ({pending.ServiceName}); no services were chosen.");
-                return;
+                throw new InvalidOperationException(
+                    $"'{decision}' was not applied: svchost.exe is shared by several services ({pending.ServiceName}) and none was chosen.");
             }
 
             switch (decision)
@@ -1582,8 +1586,8 @@ namespace MinimalFirewall
         {
             if (string.IsNullOrWhiteSpace(pending.RemoteAddress))
             {
-                activityLogger.LogDebug($"[Warning] Not applying '{decision}' to '{pending.AppPath}': neither its services nor the remote address are known.");
-                return;
+                throw new InvalidOperationException(
+                    $"'{decision}' was not applied to '{pending.AppPath}': neither its services nor the remote address are known.");
             }
 
             bool temporary = decision == "TemporaryAllow";
@@ -1926,14 +1930,11 @@ namespace MinimalFirewall
         internal void ReplaceAdvancedRules(IReadOnlyList<AdvancedRuleViewModel> previous, AdvancedRuleViewModel updated)
         {
             var originals = ValidateAdvancedRuleEdit(previous, updated);
-            var deletion = _ruleLifecycleBackend.DeleteExactRules(originals);
-            if (!deletion.Succeeded)
-                throw new InvalidOperationException(deletion.Error ?? "The selected rules changed or could not be removed.", deletion.Exception);
-
-            CreateAdvancedRule(updated, updated.InterfaceTypes, updated.IcmpTypesAndCodes, throwOnFailure: true);
+            new VerifiedRuleReplacement(_ruleQueryBackend, _ruleLifecycleBackend, _ruleCreationBackend).Apply(originals, updated);
+            activityLogger.LogChange("Advanced Rule Replaced", updated.Name);
         }
 
-        public void CreateAdvancedRule(AdvancedRuleViewModel vm, string interfaceTypes, string icmpTypesAndCodes, bool throwOnFailure = false)
+        public void CreateAdvancedRule(AdvancedRuleViewModel vm, string interfaceTypes, string icmpTypesAndCodes)
         {
             if (vm == null)
             {
@@ -1958,19 +1959,14 @@ namespace MinimalFirewall
                     !File.Exists(vm.ApplicationName) && !vm.ApplicationName.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase) && !vm.ApplicationName.Contains("SystemApps", StringComparison.OrdinalIgnoreCase))
                 {
                     activityLogger.LogDebug($"[Validation] Aborted creating advanced rule due to non-existent path: {vm.ApplicationName}");
-                    if (throwOnFailure) throw new InvalidOperationException("The replacement program is no longer available.");
-                    return;
+                    throw new InvalidOperationException($"The program no longer exists: {vm.ApplicationName}");
                 }
             }
 
             if (vm.Status == "Allow" && !string.IsNullOrWhiteSpace(vm.ApplicationName))
             {
-                if (!VerifyUnscopedMutationTargets(r => string.Equals(PathResolver.NormalizePath(r.ApplicationName),
-                        vm.ApplicationName, StringComparison.OrdinalIgnoreCase)))
-                {
-                    if (throwOnFailure) throw new InvalidOperationException("Could not verify the complete replacement target.");
-                    return;
-                }
+                VerifyUnscopedMutationTargets(r => string.Equals(PathResolver.NormalizePath(r.ApplicationName),
+                    vm.ApplicationName, StringComparison.OrdinalIgnoreCase));
                 FindAndQueueDeleteForGeneralBlockRule(vm.ApplicationName);
             }
 
@@ -2055,7 +2051,6 @@ namespace MinimalFirewall
                     msg += $"\n...and {errors.Count - 5} more.";
                 }
 
-                if (throwOnFailure) throw new InvalidOperationException(msg);
                 ShowBatchCreationErrors(msg);
             }
         }
@@ -2587,7 +2582,8 @@ namespace MinimalFirewall
                     throw new InvalidDataException(reason);
                 new VerifiedRuleImport(_ruleQueryBackend, _ruleLifecycleBackend, _ruleCreationBackend, _wildcardRuleService)
                     .Apply(parsed!, job.Replace);
-                activityLogger.LogChange("Rules Imported", $"Verified {parsed!.AdvancedRules.Count} advanced and {parsed.WildcardRules.Count} wildcard entries.");
+                activityLogger.LogChange("Rules Imported", $"Verified {parsed!.AdvancedRules.Count} advanced and {parsed.WildcardRules.Count} wildcard entries." +
+                    (parsed.SkippedPackageRules > 0 ? $" Skipped {parsed.SkippedPackageRules} Microsoft Store rule(s)." : string.Empty));
             }
             catch (Exception ex)
             {
