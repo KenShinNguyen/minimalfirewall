@@ -276,7 +276,7 @@ public sealed class FirewallRuleQueryBoundaryTests
     }
 
     [Fact]
-    public void FindAndQueueDelete_DeleteFailure_IsLoggedThroughLogException()
+    public void FindAndQueueDelete_DeleteFailure_IsLoggedAndReportedToTheCaller()
     {
         var logger = new RecordingLogger();
         var exception = new COMException("delete failed", unchecked((int)0x80070005));
@@ -290,8 +290,10 @@ public sealed class FirewallRuleQueryBoundaryTests
         };
         var service = CreateService(logger, lifecycle, query);
 
-        InvokeFindAndQueueDelete(service, AppPath);
+        // Block wins over Allow, so carrying on would create an Allow rule without effect.
+        var error = Assert.Throws<InvalidOperationException>(() => InvokeFindAndQueueDelete(service, AppPath));
 
+        Assert.Same(exception, error.InnerException);
         Assert.Equal(["GeneralBlock"], lifecycle.DeletedByName);
         Assert.Same(exception, Assert.Single(logger.Exceptions).Exception);
     }
