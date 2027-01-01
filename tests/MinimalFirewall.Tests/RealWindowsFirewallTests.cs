@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using MinimalFirewall.TypedObjects;
+using NetFwTypeLib;
 using Xunit;
 
 namespace MinimalFirewall.Tests;
@@ -134,6 +136,50 @@ public sealed class RealWindowsFirewallTests
         finally
         {
             _lifecycle.DeleteByName([name, name, name, name, name]);
+        }
+    }
+
+    /// <summary>
+    /// Another program that saves the same rules at the same time makes Windows refuse a change with
+    /// 0x800700B7 and brings deleted rules back.
+    /// </summary>
+    [Fact]
+    public async Task Deletion_CopesWithAnotherProgramWritingToTheSameRules()
+    {
+        RequireOptIn();
+        string id = Guid.NewGuid().ToString("N");
+        string path = $@"C:\MinimalFirewall-test\{id}.exe";
+        try
+        {
+            for (int index = 0; index < 60; index++) Create($"MFW - Real firewall test - {id} - {index}", "contended", path);
+            using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+            var writers = Enumerable.Range(0, 2).Select(_ => Task.Run(() => RewriteRules(path, stop.Token), CancellationToken.None)).ToArray();
+            await Task.Delay(300, CancellationToken.None);
+
+            var result = _lifecycle.DeleteExactRules([.. Rules().Where(rule => rule.Description == "contended")]);
+            await Task.WhenAll(writers);
+
+            Assert.True(result.Succeeded, result.Error);
+        }
+        finally
+        {
+            _lifecycle.DeleteByPath([path]);
+        }
+    }
+
+    /// <summary>Keeps saving the rules of a program unchanged, from its own copy of the rule list.</summary>
+    private static void RewriteRules(string path, CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            var policy = (INetFwPolicy2)Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")!)!;
+            var rules = policy.Rules.Cast<INetFwRule2>()
+                .Where(rule => string.Equals(rule.ApplicationName, path, StringComparison.OrdinalIgnoreCase)).ToList();
+            foreach (var rule in rules)
+            {
+                try { rule.Enabled = true; }
+                catch (COMException) { /* The collision this test is about. */ }
+            }
         }
     }
 
