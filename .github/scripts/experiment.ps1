@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Continue'
+$global:ErrorActionPreference = 'Continue'; $ErrorActionPreference = 'Continue'
 "OS $([Environment]::OSVersion.Version) PS $($PSVersionTable.PSVersion) user is service account: $([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem)"
 $svchost = "$env:SystemRoot\System32\svchost.exe"
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -17,7 +17,7 @@ function TryBits([string]$label) {
 auditpol /set /subcategory:"{0CCE9226-69AE-11D9-BED3-505054503030}" /failure:enable | Out-Null
 TryBits 'A default outbound allow'
 # Keep the runner itself online: allow every running program except svchost.
-Get-Process | Where-Object Path | Select-Object -ExpandProperty Path -Unique | Where-Object { $_ -notlike '*\svchost.exe' } | ForEach-Object { New-NetFirewallRule -DisplayName 'x-keep' -Group 'x-exp' -Direction Outbound -Action Allow -Program $_ | Out-Null }
+Get-Process | Where-Object Path | Select-Object -ExpandProperty Path -Unique | Where-Object { $_ -notlike '*\svchost.exe' } | ForEach-Object { New-NetFirewallRule -DisplayName 'x-keep' -Group 'x-exp' -Direction Outbound -Action Allow -Program $_ -ErrorAction SilentlyContinue | Out-Null }
 New-NetFirewallRule -DisplayName 'x-dns' -Group 'x-exp' -Direction Outbound -Action Allow -Program $svchost -Service Dnscache | Out-Null
 # Existing outbound allow rules for svchost would hide the effect.
 $old = @(Get-NetFirewallRule -Direction Outbound -Action Allow -Enabled True | Where-Object { $_.Group -ne 'x-exp' })
