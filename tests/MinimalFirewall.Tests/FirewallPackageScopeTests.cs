@@ -33,12 +33,13 @@ public sealed class FirewallPackageScopeTests
     }
 
     [Fact]
-    public void ScopeConflictingNameCannotBeRemovedByAnUnscopedReplacement()
+    public void PackageRuleThatOnlySharesANameDoesNotPreventReplacement()
     {
         var old = Rule("Same name", "app.exe");
         var scoped = Rule("SAME NAME", "other.exe", description: MFWConstants.UwpDescriptionPrefix + "Other");
-        Assert.Throws<NotSupportedException>(() => FirewallPackageScope.RefuseConflictingTargets(
-            [old, scoped], r => r.ApplicationName == "app.exe"));
+
+        // Only "app.exe" is deleted: rules are matched by all their settings, not by name.
+        FirewallPackageScope.RefuseConflictingTargets([old, scoped], r => r.ApplicationName == "app.exe");
     }
 
     [Fact]

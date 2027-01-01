@@ -890,9 +890,9 @@ namespace MinimalFirewall
                 .Where(i => i.Type == RuleType.Wildcard && i.WildcardDefinition != null)
                 .Select(i => i.WildcardDefinition!)
                 .ToList();
-            var standardRuleNamesToDelete = rulesToDelete
+            var standardRulesToDelete = rulesToDelete
                 .Where(i => i.Type != RuleType.Wildcard)
-                .SelectMany(i => i.UnderlyingRules.Select(r => r.Name))
+                .SelectMany(i => i.UnderlyingRules)
                 .ToList();
             bool succeeded = true;
             foreach (var wildcardRule in wildcardRulesToDelete)
@@ -904,10 +904,14 @@ namespace MinimalFirewall
                     succeeded = false;
             }
 
-            if (standardRuleNamesToDelete.Count > 0)
+            if (standardRulesToDelete.Count > 0)
             {
-                var payload = new DeleteRulesPayload { RuleIdentifiers = standardRuleNamesToDelete };
-                _backgroundTaskService.EnqueueTask(new FirewallTask(FirewallTaskType.DeleteAdvancedRules, payload, $"Deleting {standardRuleNamesToDelete.Count} rules..."));
+                var payload = new DeleteAdvancedRulesPayload { Rules = standardRulesToDelete };
+                if (!await _backgroundTaskService.EnqueueAndWaitAsync(FirewallTaskType.DeleteAdvancedRules, payload, $"Deleting {standardRulesToDelete.Count} rules..."))
+                {
+                    // Nothing was deleted: keep the rules in the list.
+                    return false;
+                }
             }
 
             AllAggregatedRules.RemoveAll(r => r.Type != RuleType.Wildcard && rulesToDelete.Contains(r));

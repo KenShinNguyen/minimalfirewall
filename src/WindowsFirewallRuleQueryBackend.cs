@@ -56,34 +56,6 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
         }
     }
 
-    public FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>> GetMfwRules()
-        => Execute("query Minimal Firewall rules", () =>
-        {
-            var summaries = new List<FirewallRuleSummary>();
-            var failures = new List<FirewallRuleOperationFailure>();
-
-            ForEachRule(rule =>
-            {
-                // Read the cheap grouping property first so non-MFW rules cost a single COM read.
-                string grouping = rule.Grouping;
-                if (!MfwRuleGroups.IsMfwGroup(grouping))
-                {
-                    return;
-                }
-
-                summaries.Add(new FirewallRuleSummary(
-                    rule.Name ?? string.Empty,
-                    rule.ApplicationName ?? string.Empty,
-                    grouping,
-                    rule.Protocol,
-                    rule.Action == NET_FW_ACTION_.NET_FW_ACTION_BLOCK,
-                    rule.LocalPorts ?? string.Empty,
-                    rule.RemotePorts ?? string.Empty));
-            }, failures);
-
-            return FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>>.Success(summaries, failures);
-        });
-
     public FirewallRuleQueryResult<int> EnableMfwRules()
         => Execute("enable Minimal Firewall rules", () =>
         {
@@ -112,31 +84,6 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
             }, failures);
 
             return FirewallRuleQueryResult<int>.Success(enabledCount, failures);
-        });
-
-    public FirewallRuleQueryResult<IReadOnlyList<string>> GetRuleNamesByPathAndDirection(string appPath, Directions direction)
-        => Execute("query rule names by path and direction", () =>
-        {
-            if (string.IsNullOrEmpty(appPath))
-            {
-                return FirewallRuleQueryResult<IReadOnlyList<string>>.Success([]);
-            }
-
-            string normalizedAppPath = PathResolver.NormalizePath(appPath);
-            var names = new List<string>();
-            var failures = new List<FirewallRuleOperationFailure>();
-
-            ForEachRule(rule =>
-            {
-                if (!string.IsNullOrEmpty(rule.ApplicationName) &&
-                    string.Equals(PathResolver.NormalizePath(rule.ApplicationName), normalizedAppPath, StringComparison.OrdinalIgnoreCase) &&
-                    (int)rule.Direction == (int)direction)
-                {
-                    names.Add(rule.Name ?? string.Empty);
-                }
-            }, failures);
-
-            return FirewallRuleQueryResult<IReadOnlyList<string>>.Success(names, failures);
         });
 
     public FirewallRuleQueryResult<int> SetGroupEnabled(string groupName, bool isEnabled)

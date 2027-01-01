@@ -399,8 +399,9 @@ namespace MinimalFirewall
         /// <summary>
         /// Throws before anything is changed when the targets cannot be verified. Returning quietly
         /// would make the caller's task count as successful and show a rule that does not exist.
+        /// Returns the rules that were read.
         /// </summary>
-        private void VerifyUnscopedMutationTargets(Func<FirewallRuleSnapshot, bool> matches)
+        private IReadOnlyList<FirewallRuleSnapshot> VerifyUnscopedMutationTargets(Func<FirewallRuleSnapshot, bool> matches)
         {
             var snapshot = _ruleQueryBackend.GetAllRuleSnapshots();
             if (!snapshot.Succeeded || snapshot.Value == null || snapshot.RuleFailures.Count != 0)
@@ -411,6 +412,7 @@ namespace MinimalFirewall
             }
 
             FirewallPackageScope.RefuseConflictingTargets(snapshot.Value, matches);
+            return snapshot.Value;
         }
 
         private static string DescribeIncompleteInventory<T>(FirewallRuleQueryResult<T> snapshot)
@@ -421,53 +423,41 @@ namespace MinimalFirewall
                 (string.IsNullOrWhiteSpace(snapshot.Error) ? string.Empty : $" {snapshot.Error}");
         }
 
-        private void FindAndQueueDeleteForGeneralBlockRule(string appPath)
+        /// <summary>
+        /// Removes the general block rules of a program that is about to be allowed: Block wins over
+        /// Allow. Returns the inventory without them.
+        /// </summary>
+        private IReadOnlyList<FirewallRuleSnapshot> DeleteGeneralBlockRules(string appPath, IReadOnlyList<FirewallRuleSnapshot> inventory)
         {
             string normalizedAppPath = PathResolver.NormalizePath(appPath);
-            var query = _ruleQueryBackend.GetMfwRules();
-            if (!query.Succeeded || query.Value is null)
+            var rulesToDelete = inventory.Where(rule =>
+                MfwRuleGroups.IsMfwGroup(rule.Grouping) &&
+                rule.Protocol == ProtocolTypes.Any.Value &&
+                !rule.IsAllow &&
+                rule.LocalPorts == "*" &&
+                rule.RemotePorts == "*" &&
+                string.Equals(PathResolver.NormalizePath(rule.ApplicationName), normalizedAppPath, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (rulesToDelete.Count == 0)
             {
-                LogQueryFailure(query, $"FindAndQueueDeleteForGeneralBlockRule failed for {appPath}.");
-                return;
+                return inventory;
             }
 
-            LogRuleFailures(query, "FindAndQueueDeleteForGeneralBlockRule read rule");
-
-            var rulesToDelete = new List<string>();
-            foreach (var rule in query.Value)
+            activityLogger.LogDebug($"Auto-deleting general block rule(s) for {appPath} to apply new Allow rule: {string.Join(", ", rulesToDelete.Select(rule => rule.Name))}");
+            var result = _ruleLifecycleBackend.DeleteExactRules(rulesToDelete);
+            if (!result.Succeeded)
             {
-                if (rule.Protocol != 256 || !rule.IsBlock)
-                {
-                    continue;
-                }
-
-                if (rule.LocalPorts != "*" || rule.RemotePorts != "*")
-                {
-                    continue;
-                }
-
-                if (string.Equals(PathResolver.NormalizePath(rule.ApplicationName), normalizedAppPath, StringComparison.OrdinalIgnoreCase))
-                {
-                    rulesToDelete.Add(rule.Name);
-                }
+                LogLifecycleFailure(result, $"Auto-deleting rules for {appPath} failed.");
+                // The new rule would have no effect.
+                throw new InvalidOperationException($"The existing block rule for {appPath} could not be removed. {result.Error}", result.Exception);
             }
 
-            if (rulesToDelete.Count != 0)
+            foreach (var rule in rulesToDelete)
             {
-                activityLogger.LogDebug($"Auto-deleting general block rule(s) for {appPath} to apply new Allow rule: {string.Join(", ", rulesToDelete)}");
-                var result = _ruleLifecycleBackend.DeleteByName(rulesToDelete);
-                if (!result.Succeeded)
-                {
-                    LogLifecycleFailure(result, $"Auto-deleting rules for {appPath} failed.");
-                    // Block wins over Allow: the new rule would have no effect.
-                    throw new InvalidOperationException($"The existing block rule for {appPath} could not be removed. {result.Error}", result.Exception);
-                }
-
-                foreach (var name in rulesToDelete)
-                {
-                    activityLogger.LogChange("Rule Auto-Deleted", name);
-                }
+                activityLogger.LogChange("Rule Auto-Deleted", rule.Name);
             }
+
+            return VerifiedRuleImport.ExceptCopies(inventory, rulesToDelete);
         }
 
         public void ApplyApplicationRuleChange(List<string> appPaths, string action, string? wildcardSourcePath = null, string? autoAllowedPublisher = null, string remoteAddresses = AnyRemoteAddress)
@@ -476,13 +466,13 @@ namespace MinimalFirewall
 
             var normalizedAppPaths = appPaths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(PathResolver.NormalizePath).Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (normalizedAppPaths.Count == 0) return;
-            VerifyUnscopedMutationTargets(r => normalizedAppPaths.Contains(
+            var inventory = VerifyUnscopedMutationTargets(r => normalizedAppPaths.Contains(
                 PathResolver.NormalizePath(r.ApplicationName), StringComparer.OrdinalIgnoreCase));
             if (action.StartsWith("Allow", StringComparison.OrdinalIgnoreCase))
             {
                 foreach (var appPath in normalizedAppPaths)
                 {
-                    FindAndQueueDeleteForGeneralBlockRule(appPath);
+                    inventory = DeleteGeneralBlockRules(appPath, inventory);
                 }
             }
 
@@ -497,53 +487,26 @@ namespace MinimalFirewall
                     continue;
                 }
 
-                var rulesToRemove = new List<string>();
-                try
+                if (string.IsNullOrEmpty(wildcardSourcePath))
                 {
-                    if (string.IsNullOrEmpty(wildcardSourcePath))
-                {
-                    if (action.Contains("Inbound") || action.Contains("(All)"))
+                    bool inbound = action.Contains("Inbound") || action.Contains("(All)");
+                    bool outbound = action.Contains("Outbound") || action.Contains("(All)");
+                    var rulesToRemove = inventory.Where(rule =>
+                        ((inbound && rule.Direction == (int)Directions.Incoming) ||
+                         (outbound && rule.Direction == (int)Directions.Outgoing)) &&
+                        string.Equals(PathResolver.NormalizePath(rule.ApplicationName), appPath, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    if (rulesToRemove.Count != 0)
                     {
-                        var inboundQuery = _ruleQueryBackend.GetRuleNamesByPathAndDirection(appPath, Directions.Incoming);
-                        if (inboundQuery.Succeeded && inboundQuery.Value is not null)
+                        var deleteResult = _ruleLifecycleBackend.DeleteExactRules(rulesToRemove);
+                        if (!deleteResult.Succeeded)
                         {
-                            rulesToRemove.AddRange(inboundQuery.Value);
-                            LogRuleFailures(inboundQuery, "Get conflicting inbound application rules");
+                            LogLifecycleFailure(deleteResult, $"Delete conflicting application rules for {appPath} failed.");
+                            failures.Add($"The existing rules for {appPath} could not be removed. {deleteResult.Error}");
+                            continue;
                         }
-                        else
-                        {
-                            LogQueryFailure(inboundQuery, $"Get conflicting inbound application rules for {appPath} failed.");
-                        }
-                    }
-                    if (action.Contains("Outbound") || action.Contains("(All)"))
-                    {
-                        var outboundQuery = _ruleQueryBackend.GetRuleNamesByPathAndDirection(appPath, Directions.Outgoing);
-                        if (outboundQuery.Succeeded && outboundQuery.Value is not null)
-                        {
-                            rulesToRemove.AddRange(outboundQuery.Value);
-                            LogRuleFailures(outboundQuery, "Get conflicting outbound application rules");
-                        }
-                        else
-                        {
-                            LogQueryFailure(outboundQuery, $"Get conflicting outbound application rules for {appPath} failed.");
-                        }
-                    }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    activityLogger.LogException($"ApplyApplicationRuleChange query failed for '{appPath}'.", ex);
-                    throw;
-                }
 
-                if (rulesToRemove.Count != 0)
-                {
-                    var deleteResult = _ruleLifecycleBackend.DeleteByName(rulesToRemove);
-                    if (!deleteResult.Succeeded)
-                    {
-                        LogLifecycleFailure(deleteResult, $"Delete conflicting application rules for {appPath} failed.");
-                        failures.Add($"The existing rules for {appPath} could not be removed. {deleteResult.Error}");
-                        continue;
+                        inventory = VerifiedRuleImport.ExceptCopies(inventory, rulesToRemove);
                     }
                 }
 
@@ -729,8 +692,61 @@ namespace MinimalFirewall
         public void DeleteUwpRules(List<string> packageFamilyNames) =>
             ExecuteRuleDeletion(packageFamilyNames, _ruleLifecycleBackend.DeleteUwp, "UWP Rule");
 
-        public void DeleteAdvancedRules(List<string> ruleNames) =>
-            ExecuteRuleDeletion(ruleNames, _ruleLifecycleBackend.DeleteByName, "Advanced Rule");
+        /// <summary>
+        /// Deletes the rules the user selected. Throws, deleting nothing, when they cannot be deleted
+        /// or told apart from others with the same name. A rule that is already gone is not an error.
+        /// </summary>
+        public void DeleteAdvancedRules(IReadOnlyList<AdvancedRuleViewModel> selected)
+        {
+            if (selected.Count == 0) return;
+
+            var targets = FindSelectedRules(selected, [.. GetAllRuleSnapshots()]);
+            if (targets.Count == 0) return;
+
+            var result = _ruleLifecycleBackend.DeleteExactRules(targets);
+            if (!result.Succeeded)
+            {
+                LogLifecycleFailure(result, $"DeleteAdvancedRules failed for {string.Join(", ", targets.Select(rule => rule.Name))}.");
+                throw new InvalidOperationException(result.Error ?? "The selected rules could not be deleted.", result.Exception);
+            }
+
+            foreach (var rule in targets)
+            {
+                activityLogger.LogChange("Advanced Rule Deleted", rule.Name);
+            }
+        }
+
+        private static List<FirewallRuleSnapshot> FindSelectedRules(
+            IReadOnlyList<AdvancedRuleViewModel> selected, List<FirewallRuleSnapshot> live)
+        {
+            var targets = new List<FirewallRuleSnapshot>();
+            var changed = new List<AdvancedRuleViewModel>();
+
+            void Take(FirewallRuleSnapshot rule)
+            {
+                targets.Add(rule);
+                live.Remove(rule);
+            }
+
+            foreach (var rule in selected)
+            {
+                var match = live.Find(candidate => rule.HasSameSettings(FirewallDataService.CreateAdvancedRuleViewModel(candidate)));
+                if (match is null) changed.Add(rule);
+                else Take(match);
+            }
+
+            // Changed since it was listed (for example disabled): the name still identifies it while
+            // only one rule is left with that name.
+            foreach (var rule in changed)
+            {
+                var sameName = live.FindAll(candidate => string.Equals(candidate.Name, rule.Name, StringComparison.OrdinalIgnoreCase));
+                if (sameName.Count > 1)
+                    throw new InvalidOperationException($"Several rules are named '{rule.Name}' and the selected one has changed. Nothing was deleted. Refresh the rule list and try again.");
+                if (sameName.Count == 1) Take(sameName[0]);
+            }
+
+            return targets;
+        }
 
         public void DeleteRulesForWildcard(WildcardRule wildcard)
         {
@@ -1820,7 +1836,7 @@ namespace MinimalFirewall
             if (change.Rule is { Name: string ruleName })
             {
                 activityLogger.LogDebug($"Sentry: Deleting foreign rule '{ruleName}'");
-                DeleteAdvancedRules([ruleName]);
+                DeleteAdvancedRules([change.Rule]);
             }
         }
 
@@ -1965,9 +1981,9 @@ namespace MinimalFirewall
 
             if (vm.Status == "Allow" && !string.IsNullOrWhiteSpace(vm.ApplicationName))
             {
-                VerifyUnscopedMutationTargets(r => string.Equals(PathResolver.NormalizePath(r.ApplicationName),
+                var inventory = VerifyUnscopedMutationTargets(r => string.Equals(PathResolver.NormalizePath(r.ApplicationName),
                     vm.ApplicationName, StringComparison.OrdinalIgnoreCase));
-                FindAndQueueDeleteForGeneralBlockRule(vm.ApplicationName);
+                DeleteGeneralBlockRules(vm.ApplicationName, inventory);
             }
 
             // API: rule must have exactly one direction, must create two rules if user selects "both" 
@@ -2356,24 +2372,22 @@ namespace MinimalFirewall
 
         public async Task<List<string>> CleanUpOrphanedRulesAsync(CancellationToken token, IProgress<int>? progress = null)
         {
-            var orphanedRuleNames = new List<string>();
-            var query = _ruleQueryBackend.GetMfwRules();
+            var orphanedRules = new List<FirewallRuleSnapshot>();
+            var query = _ruleQueryBackend.GetAllRuleSnapshots();
             if (!query.Succeeded || query.Value is null)
             {
                 LogQueryFailure(query, "CleanUpOrphanedRulesAsync failed to enumerate rules.");
-                return orphanedRuleNames;
+                return [];
             }
 
             // Rules whose properties could not be read are skipped, as before.
-            var mfwRulesData = query.Value
-                .Select(r => (Name: r.Name, ApplicationName: r.ApplicationName))
-                .ToList();
+            var mfwRulesData = query.Value.Where(rule => MfwRuleGroups.IsMfwGroup(rule.Grouping)).ToList();
 
             int total = mfwRulesData.Count;
             if (total == 0)
             {
                 progress?.Report(100);
-                return orphanedRuleNames;
+                return [];
             }
 
             int processed = 0;
@@ -2381,26 +2395,26 @@ namespace MinimalFirewall
             // Execute safe, COM-free validation on the background thread
             await Task.Run(() =>
             {
-                foreach (var (Name, ApplicationName) in mfwRulesData)
+                foreach (var rule in mfwRulesData)
                 {
                     if (token.IsCancellationRequested)
                     {
                         break;
                     }
 
-                    string appPath = ApplicationName;
+                    string appPath = rule.ApplicationName;
 
                     // The kernel ("System") is not a file, and Minimal Firewall's own system rules are
                     // managed by Lockdown: neither can be orphaned.
                     if (!string.IsNullOrEmpty(appPath) && appPath != "*" && !appPath.StartsWith('@') &&
                         !PathResolver.IsKernelProgram(appPath) &&
-                        !Name.StartsWith(SystemRulePrefix, StringComparison.OrdinalIgnoreCase))
+                        !rule.Name.StartsWith(SystemRulePrefix, StringComparison.OrdinalIgnoreCase))
                     {
                         string expandedPath = Environment.ExpandEnvironmentVariables(appPath);
                         if (!File.Exists(expandedPath) && !expandedPath.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase) && !expandedPath.Contains("SystemApps", StringComparison.OrdinalIgnoreCase))
                         {
-                            orphanedRuleNames.Add(Name);
-                            activityLogger.LogDebug($"Found orphaned rule '{Name}' for path: {expandedPath}");
+                            orphanedRules.Add(rule);
+                            activityLogger.LogDebug($"Found orphaned rule '{rule.Name}' for path: {expandedPath}");
                         }
                     }
 
@@ -2414,21 +2428,27 @@ namespace MinimalFirewall
                 return [];
             }
 
-            if (orphanedRuleNames.Count != 0)
+            if (orphanedRules.Count != 0)
             {
-                activityLogger.LogDebug($"Deleting {orphanedRuleNames.Count} orphaned rules.");
-                var deleteResult = _ruleLifecycleBackend.DeleteByName(orphanedRuleNames);
+                activityLogger.LogDebug($"Deleting {orphanedRules.Count} orphaned rules.");
+                // Another program may have a working rule with the same name, so never delete by name.
+                var deleteResult = _ruleLifecycleBackend.DeleteExactRules(orphanedRules);
                 if (!deleteResult.Succeeded)
                 {
-                    LogLifecycleFailure(deleteResult, "CleanUpOrphanedRulesAsync (Deletion) failed.");
+                    throw new InvalidOperationException(deleteResult.Error ?? "The orphaned rules could not be deleted.", deleteResult.Exception);
                 }
-                else
+
+                // Read back. Exact deletion renames a rule before removing it, so compare without the name.
+                var deleted = orphanedRules.Select(rule => rule with { Name = string.Empty }).ToHashSet();
+                if (GetAllRuleSnapshots().Any(rule => deleted.Contains(rule with { Name = string.Empty })))
                 {
-                    activityLogger.LogChange("Orphaned Rules Cleaned", $"{orphanedRuleNames.Count} rules deleted.");
+                    throw new InvalidOperationException("Windows Firewall still returns orphaned rules that were deleted.");
                 }
+
+                activityLogger.LogChange("Orphaned Rules Cleaned", $"{orphanedRules.Count} rules deleted.");
             }
 
-            return orphanedRuleNames;
+            return orphanedRules.ConvertAll(rule => rule.Name);
         }
 
         /// <summary>

@@ -7,7 +7,8 @@ namespace MinimalFirewall.Tests;
 
 public sealed class FirewallRuleQueryBoundaryTests
 {
-    private const string AppPath = @"C:\Apps\demo.exe";
+    // Accepted without the file being there.
+    private const string StoreAppPath = @"C:\Program Files\WindowsApps\Contoso.App\app.exe";
 
     [Theory]
     [InlineData("My Group - MFW", true)]
@@ -195,23 +196,55 @@ public sealed class FirewallRuleQueryBoundaryTests
     public async Task CleanUpOrphanedRulesAsync_DeletesOnlyRulesWhosePathIsMissing()
     {
         string existingPath = Assembly.GetExecutingAssembly().Location;
-        var lifecycle = new RecordingLifecycleBackend();
-        var query = new FakeQueryBackend
-        {
-            Rules =
-            [
-                Rule("Orphan", @"C:\__mfw_missing__\gone.exe"),
-                Rule("Existing", existingPath),
-                Rule("AnyApp", "*"),
-                Rule("Uwp", "@{package}")
-            ]
-        };
-        var service = CreateService(new RecordingLogger(), lifecycle, query);
+        var orphan = Rule("Orphan", @"C:\__mfw_missing__\gone.exe");
+        FirewallRuleSnapshot[] kept =
+        [
+            // Windows allows this; deleting "Orphan" by name could remove it instead.
+            Rule("Orphan", existingPath),
+            Rule("Existing", existingPath),
+            orphan with { Grouping = "Another product" },
+            Rule("AnyApp", "*"),
+            Rule("Uwp", "@{package}")
+        ];
+        var backend = new Fakes.InMemoryFirewallBackend();
+        backend.Seed([orphan, .. kept]);
+        var service = CreateService(new RecordingLogger(), backend, backend);
 
         var orphaned = await service.CleanUpOrphanedRulesAsync(CancellationToken.None);
 
         Assert.Equal(["Orphan"], orphaned);
-        Assert.Equal(["Orphan"], lifecycle.DeletedByName);
+        Assert.Equal(kept, backend.Rules);
+    }
+
+    [Fact]
+    public async Task CleanUpOrphanedRulesAsync_RuleStillThereAfterDeletion_IsNotReportedAsDeleted()
+    {
+        // The recording backend reports success without removing anything.
+        var lifecycle = new RecordingLifecycleBackend();
+        var query = new FakeQueryBackend { Rules = [Rule("Orphan", @"C:\__mfw_missing__\gone.exe")] };
+        var service = CreateService(new RecordingLogger(), lifecycle, query);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.CleanUpOrphanedRulesAsync(CancellationToken.None));
+
+        Assert.Equal(query.Rules, lifecycle.Deleted);
+    }
+
+    [Fact]
+    public async Task CleanUpOrphanedRulesAsync_DeleteFailure_IsNotReportedAsDeleted()
+    {
+        var exception = new COMException("delete failed", unchecked((int)0x80070005));
+        var lifecycle = new RecordingLifecycleBackend
+        {
+            Result = FirewallRuleLifecycleOperationResult.Failure("delete failed", exception)
+        };
+        var query = new FakeQueryBackend { Rules = [Rule("Orphan", @"C:\__mfw_missing__\gone.exe")] };
+        var service = CreateService(new RecordingLogger(), lifecycle, query);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.CleanUpOrphanedRulesAsync(CancellationToken.None));
+
+        Assert.Same(exception, error.InnerException);
     }
 
     [Fact]
@@ -222,100 +255,97 @@ public sealed class FirewallRuleQueryBoundaryTests
         var exception = new COMException("query failed", unchecked((int)0x80070005));
         var query = new FakeQueryBackend
         {
-            QueryResult = FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>>.Failure("query failed", exception)
+            QueryResult = FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSnapshot>>.Failure("query failed", exception)
         };
         var service = CreateService(logger, lifecycle, query);
 
         var orphaned = await service.CleanUpOrphanedRulesAsync(CancellationToken.None);
 
         Assert.Empty(orphaned);
-        Assert.Empty(lifecycle.DeletedByName);
+        Assert.Empty(lifecycle.Deleted);
         Assert.Same(exception, Assert.Single(logger.Exceptions).Exception);
     }
 
     [Fact]
-    public void FindAndQueueDelete_DeletesOnlyMatchingGeneralBlockRules()
+    public void AllowingAProgram_DeletesOnlyItsGeneralBlockRules()
     {
         var lifecycle = new RecordingLifecycleBackend();
         var query = new FakeQueryBackend
         {
             Rules =
             [
-                Rule("GeneralBlock", AppPath, protocol: 256, isBlock: true, local: "*", remote: "*"),
-                Rule("AllowRule", AppPath, protocol: 256, isBlock: false, local: "*", remote: "*"),
-                Rule("TcpBlock", AppPath, protocol: 6, isBlock: true, local: "*", remote: "*"),
-                Rule("PortBlock", AppPath, protocol: 256, isBlock: true, local: "443", remote: "*"),
-                Rule("RemotePortBlock", AppPath, protocol: 256, isBlock: true, local: "*", remote: "80"),
-                Rule("OtherApp", @"C:\Apps\other.exe", protocol: 256, isBlock: true, local: "*", remote: "*")
+                Rule("GeneralBlock", StoreAppPath, isAllow: false),
+                Rule("GeneralBlock", @"C:\Apps\other.exe", isAllow: false),
+                Rule("AllowRule", StoreAppPath),
+                Rule("TcpBlock", StoreAppPath, protocol: 6, isAllow: false),
+                Rule("PortBlock", StoreAppPath, isAllow: false, local: "443"),
+                Rule("RemotePortBlock", StoreAppPath, isAllow: false, remote: "80"),
+                Rule("ForeignBlock", StoreAppPath, isAllow: false) with { Grouping = "Another product" }
             ]
         };
         var service = CreateService(new RecordingLogger(), lifecycle, query);
 
-        InvokeFindAndQueueDelete(service, AppPath);
+        AllowProgram(service);
 
         Assert.Equal(1, query.QueryCalls);
-        Assert.Equal(["GeneralBlock"], lifecycle.DeletedByName);
+        Assert.Equal([query.Rules[0]], lifecycle.Deleted);
     }
 
     [Fact]
-    public void FindAndQueueDelete_QueryFailure_LogsExceptionAndDeletesNothing()
+    public void AllowingAProgram_QueryFailure_DeletesNothing()
     {
-        var logger = new RecordingLogger();
         var lifecycle = new RecordingLifecycleBackend();
-        var exception = new UnauthorizedAccessException("denied");
         var query = new FakeQueryBackend
         {
-            QueryResult = FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>>.Failure("query failed", exception)
+            QueryResult = FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSnapshot>>.Failure("query failed")
         };
-        var service = CreateService(logger, lifecycle, query);
+        var service = CreateService(new RecordingLogger(), lifecycle, query);
 
-        InvokeFindAndQueueDelete(service, AppPath);
+        Assert.Throws<InvalidOperationException>(() => AllowProgram(service));
 
-        Assert.Empty(lifecycle.DeletedByName);
-        Assert.Same(exception, Assert.Single(logger.Exceptions).Exception);
+        Assert.Equal(1, query.QueryCalls);
+        Assert.Empty(lifecycle.Deleted);
     }
 
     [Fact]
-    public void FindAndQueueDelete_DeleteFailure_IsLoggedAndReportedToTheCaller()
+    public void AllowingAProgram_DeleteFailure_IsLoggedAndReportedToTheCaller()
     {
         var logger = new RecordingLogger();
         var exception = new COMException("delete failed", unchecked((int)0x80070005));
         var lifecycle = new RecordingLifecycleBackend
         {
-            Result = FirewallRuleLifecycleOperationResult.Failure("delete rules by name failed", exception)
+            Result = FirewallRuleLifecycleOperationResult.Failure("delete failed", exception)
         };
-        var query = new FakeQueryBackend
-        {
-            Rules = [Rule("GeneralBlock", AppPath, protocol: 256, isBlock: true, local: "*", remote: "*")]
-        };
+        var query = new FakeQueryBackend { Rules = [Rule("GeneralBlock", StoreAppPath, isAllow: false)] };
         var service = CreateService(logger, lifecycle, query);
 
         // Block wins over Allow, so carrying on would create an Allow rule without effect.
-        var error = Assert.Throws<InvalidOperationException>(() => InvokeFindAndQueueDelete(service, AppPath));
+        var error = Assert.Throws<InvalidOperationException>(() => AllowProgram(service));
 
         Assert.Same(exception, error.InnerException);
-        Assert.Equal(["GeneralBlock"], lifecycle.DeletedByName);
+        Assert.Equal(query.Rules, lifecycle.Deleted);
         Assert.Same(exception, Assert.Single(logger.Exceptions).Exception);
     }
 
-    private static FirewallRuleSummary Rule(
+    private static FirewallRuleSnapshot Rule(
         string name,
         string applicationName,
         int protocol = 256,
-        bool isBlock = false,
+        bool isAllow = true,
         string local = "*",
         string remote = "*")
-        => new(name, applicationName, "Minimal Firewall - MFW", protocol, isBlock, local, remote);
+        => new(name, "", true, (int)Directions.Outgoing, isAllow, protocol, applicationName, "", local, remote,
+            "*", "*", int.MaxValue, "Minimal Firewall - MFW", "All", "");
 
-    private static void InvokeFindAndQueueDelete(FirewallActionsService service, string appPath)
-    {
-        var method = typeof(FirewallActionsService).GetMethod(
-            "FindAndQueueDeleteForGeneralBlockRule",
-            BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("FindAndQueueDeleteForGeneralBlockRule was not found.");
-
-        method.Invoke(service, BindingFlags.DoNotWrapExceptions, null, [appPath], null);
-    }
+    private static void AllowProgram(FirewallActionsService service)
+        => service.CreateAdvancedRule(new AdvancedRuleViewModel
+        {
+            Name = "New allow",
+            Status = "Allow",
+            ApplicationName = StoreAppPath,
+            Direction = Directions.Outgoing,
+            Protocol = 256
+        }, "All", "");
 
     private static FirewallActionsService CreateService(
         UserActivityLogger logger,
@@ -331,7 +361,8 @@ public sealed class FirewallRuleQueryBoundaryTests
             null,
             null,
             lifecycle,
-            query);
+            query,
+            new Fakes.InMemoryFirewallBackend());
 
     private sealed class RecordingLogger : UserActivityLogger
     {
@@ -345,8 +376,8 @@ public sealed class FirewallRuleQueryBoundaryTests
 
     private sealed class FakeQueryBackend : IFirewallRuleQueryBackend
     {
-        public List<FirewallRuleSummary> Rules { get; init; } = [];
-        public FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>>? QueryResult { get; init; }
+        public List<FirewallRuleSnapshot> Rules { get; init; } = [];
+        public FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSnapshot>>? QueryResult { get; init; }
         public FirewallRuleQueryResult<int> EnableResult { get; init; } = FirewallRuleQueryResult<int>.Success(0);
         public FirewallRuleQueryResult<int> GroupResult { get; init; } = FirewallRuleQueryResult<int>.Success(0);
         public int QueryCalls { get; private set; }
@@ -354,16 +385,10 @@ public sealed class FirewallRuleQueryBoundaryTests
         public List<(string Group, bool Enabled)> GroupCalls { get; } = [];
 
         public FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSnapshot>> GetAllRuleSnapshots()
-            => FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSnapshot>>.Success([]);
-
-        public FirewallRuleQueryResult<IReadOnlyList<string>> GetRuleNamesByPathAndDirection(string appPath, Directions direction)
-            => FirewallRuleQueryResult<IReadOnlyList<string>>.Success([]);
-
-        public FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>> GetMfwRules()
         {
             QueryCalls++;
             return QueryResult
-                ?? FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>>.Success(Rules);
+                ?? FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSnapshot>>.Success(Rules);
         }
 
         public FirewallRuleQueryResult<int> EnableMfwRules()
@@ -381,14 +406,17 @@ public sealed class FirewallRuleQueryBoundaryTests
 
     private sealed class RecordingLifecycleBackend : IFirewallRuleLifecycleBackend
     {
-        public List<string> DeletedByName { get; } = [];
+        public List<FirewallRuleSnapshot> Deleted { get; } = [];
         public FirewallRuleLifecycleOperationResult Result { get; init; } = FirewallRuleLifecycleOperationResult.Success();
 
-        public FirewallRuleLifecycleOperationResult DeleteByName(IReadOnlyList<string> ruleNames)
+        public FirewallRuleLifecycleOperationResult DeleteExactRules(IReadOnlyList<FirewallRuleSnapshot> rules)
         {
-            DeletedByName.AddRange(ruleNames);
+            Deleted.AddRange(rules);
             return Result;
         }
+
+        public FirewallRuleLifecycleOperationResult DeleteByName(IReadOnlyList<string> ruleNames)
+            => throw new InvalidOperationException("Rule names are not unique.");
 
         public FirewallRuleLifecycleOperationResult DeleteByPath(IReadOnlyList<string> appPaths) => Result;
         public FirewallRuleLifecycleOperationResult DeleteUwp(IReadOnlyList<string> packageFamilyNames) => Result;

@@ -29,17 +29,6 @@ public sealed class FirewallRuleLifecycleBoundaryTests
     }
 
     [Fact]
-    public void DeleteAdvancedRules_RoutesToLifecycleBackend()
-    {
-        var backend = new FakeLifecycleBackend();
-        var service = CreateService(backend);
-
-        service.DeleteAdvancedRules(["MFW - Demo"]);
-
-        Assert.Equal(["MFW - Demo"], backend.DeletedByName);
-    }
-
-    [Fact]
     public void DeleteRulesForWildcard_RoutesDescriptionToLifecycleBackend()
     {
         var backend = new FakeLifecycleBackend();
@@ -141,7 +130,6 @@ public sealed class FirewallRuleLifecycleBoundaryTests
     {
         public List<string> DeletedByPath { get; } = [];
         public List<string> DeletedUwp { get; } = [];
-        public List<string> DeletedByName { get; } = [];
         public List<string> DeletedByDescription { get; } = [];
         public List<string> DeletedByGroup { get; } = [];
         public List<string> EnabledByName { get; } = [];
@@ -162,11 +150,7 @@ public sealed class FirewallRuleLifecycleBoundaryTests
             return Result();
         }
 
-        public FirewallRuleLifecycleOperationResult DeleteByName(IReadOnlyList<string> items)
-        {
-            DeletedByName.AddRange(items);
-            return Result();
-        }
+        public FirewallRuleLifecycleOperationResult DeleteByName(IReadOnlyList<string> items) => Result();
 
         public FirewallRuleLifecycleOperationResult DeleteByDescription(string description)
         {

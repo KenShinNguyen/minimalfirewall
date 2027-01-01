@@ -146,10 +146,10 @@ public sealed class FirewallActionServiceBusinessFlowTests
 
         using var service = CreateService(backend);
 
-        service.DeleteAdvancedRules(["Rule A"]);
+        service.DeleteAdvancedRules([FirewallDataService.CreateAdvancedRuleViewModel(backend.Rules[0])]);
 
         Assert.Empty(backend.Rules);
-        Assert.Contains("DeleteByName", backend.Operations);
+        Assert.Contains("DeleteExact", backend.Operations);
     }
 
     [Fact]
@@ -158,10 +158,32 @@ public sealed class FirewallActionServiceBusinessFlowTests
         var backend = new InMemoryFirewallBackend();
         using var service = CreateService(backend);
 
-        service.DeleteAdvancedRules(["Missing"]);
+        service.DeleteAdvancedRules([new AdvancedRuleViewModel { Name = "Missing" }]);
 
         Assert.Empty(backend.Rules);
-        Assert.Contains("DeleteByName", backend.Operations);
+        Assert.Empty(backend.Operations);
+    }
+
+    [Fact]
+    public void ApplyApplicationRuleChange_KeepsRulesOfOtherProgramsWithTheSameName()
+    {
+        const string path = @"C:\Program Files\WindowsApps\Contoso.App\app.exe";
+        var backend = new InMemoryFirewallBackend();
+        var inbound = new FirewallRuleSnapshot("app", "", true, (int)Directions.Incoming, false, 6,
+            path, "", "*", "*", "*", "*", int.MaxValue, MFWConstants.MainRuleGroup, "All", "");
+        var outbound = inbound with { Direction = (int)Directions.Outgoing };
+        var otherProgram = outbound with { ApplicationName = @"C:\Apps\other.exe" };
+        var package = otherProgram with { LocalAppPackageId = "S-1-15-2-1" };
+        backend.Seed(inbound, outbound, otherProgram, package);
+        using var service = CreateService(backend);
+
+        service.ApplyApplicationRuleChange([path], "Allow (Outbound)");
+
+        Assert.DoesNotContain(outbound, backend.Rules);
+        Assert.Contains(inbound, backend.Rules);
+        Assert.Contains(otherProgram, backend.Rules);
+        Assert.Contains(package, backend.Rules);
+        Assert.Single(backend.Rules, rule => rule.IsAllow);
     }
 
     [Fact]

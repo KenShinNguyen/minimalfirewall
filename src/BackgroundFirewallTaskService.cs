@@ -416,8 +416,8 @@ namespace MinimalFirewall
                 TaskResult.CacheOnly),
                 [FirewallTaskType.DeleteUwpRules] = new ActionHandler<DeleteRulesPayload>(
                 p => _actionsService.DeleteUwpRules(p.RuleIdentifiers), TaskResult.CacheOnly),
-                [FirewallTaskType.DeleteAdvancedRules] = new ActionHandler<DeleteRulesPayload>(
-                p => _actionsService.DeleteAdvancedRules(p.RuleIdentifiers), TaskResult.CacheOnly),
+                [FirewallTaskType.DeleteAdvancedRules] = new ActionHandler<DeleteAdvancedRulesPayload>(
+                p => _actionsService.DeleteAdvancedRules(p.Rules), TaskResult.CacheOnly),
                 [FirewallTaskType.ProcessPendingConnection] = new ActionHandler<ProcessPendingConnectionPayload>(
                p => _actionsService.ProcessPendingConnection(p.PendingConnection, p.Decision, p.Duration, p.TrustPublisher), TaskResult.CacheOnly),
                 [FirewallTaskType.DeleteForeignRule] = new ActionHandler<ForeignRuleChangePayload>(

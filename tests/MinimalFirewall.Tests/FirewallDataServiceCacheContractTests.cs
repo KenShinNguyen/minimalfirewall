@@ -40,14 +40,6 @@ public sealed class FirewallDataServiceCacheContractTests
                 : FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSnapshot>>.Failure("No test result configured.");
         }
 
-        public FirewallRuleQueryResult<IReadOnlyList<string>> GetRuleNamesByPathAndDirection(
-            string appPath,
-            Directions direction)
-            => FirewallRuleQueryResult<IReadOnlyList<string>>.Success([]);
-
-        public FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>> GetMfwRules()
-            => FirewallRuleQueryResult<IReadOnlyList<FirewallRuleSummary>>.Success([]);
-
         public FirewallRuleQueryResult<int> EnableMfwRules()
             => FirewallRuleQueryResult<int>.Success(0);
 
