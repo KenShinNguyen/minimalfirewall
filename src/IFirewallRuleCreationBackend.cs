@@ -45,7 +45,8 @@ public sealed record FirewallRuleCreationDefinition(
     string RemoteAddresses,
     string IcmpTypesAndCodes,
     FirewallRuleCreationProfile Profiles,
-    string InterfaceTypes);
+    string InterfaceTypes,
+    string LocalUser = "");
 
 public sealed class FirewallRuleCreationResult
 {
@@ -202,6 +203,7 @@ public static class FirewallRuleCreationMapper
             vm.RemoteAddresses ?? string.Empty,
             icmpTypesAndCodes ?? vm.IcmpTypesAndCodes ?? string.Empty,
             ParseProfiles(vm.Profiles),
-            string.IsNullOrWhiteSpace(interfaceTypes) ? "All" : interfaceTypes);
+            string.IsNullOrWhiteSpace(interfaceTypes) ? "All" : interfaceTypes,
+            vm.LocalUser ?? string.Empty);
     }
 }

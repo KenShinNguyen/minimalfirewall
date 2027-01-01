@@ -223,8 +223,33 @@ public sealed class BlockedConnectionRuleMatcherTests
         var matching = Rule(r => { r.ApplicationName = string.Empty; r.ServiceName = "Dnscache"; });
         var other = Rule(r => { r.ApplicationName = string.Empty; r.ServiceName = "wuauserv"; });
 
-        Assert.Equal(MfwRuleStatus.MfwAllow, Evaluate(pending, rules: [matching]));
+        // Windows blocked it anyway, so the rule for the service did not apply.
+        Assert.Equal(MfwRuleStatus.ServiceAllowIgnored, Evaluate(pending, rules: [matching]));
         Assert.Equal(MfwRuleStatus.None, Evaluate(pending, rules: [other]));
+        matching.Status = "Block";
+        Assert.Equal(MfwRuleStatus.MfwBlock, Evaluate(pending, rules: [matching]));
+    }
+
+    [Theory]
+    [InlineData("Allow", "443", MfwRuleStatus.MfwAllow)]
+    [InlineData("Block", "443", MfwRuleStatus.MfwBlock)]
+    [InlineData("Allow", "80", MfwRuleStatus.ServiceAllowIgnored)]
+    public void AccountRule_AnswersOnlyForServicesThatHaveAnIgnoredRule(string status, string ports, MfwRuleStatus expected)
+    {
+        const string svchost = @"C:\Windows\System32\svchost.exe";
+        var pending = Event(p => { p.AppPath = svchost; p.ServiceName = "BITS"; });
+        var service = Rule(r => { r.ApplicationName = string.Empty; r.ServiceName = "BITS"; });
+        var account = Rule(r =>
+        {
+            r.ApplicationName = PathResolver.NormalizePath(svchost);
+            r.Status = status;
+            r.RemotePorts = ports;
+            r.LocalUser = "D:(A;;CC;;;S-1-5-21-1-2-3-1001)";
+        });
+
+        Assert.Equal(expected, Evaluate(pending, rules: [account, service]));
+        // A service without a rule may run as the system, which the account rule does not cover.
+        Assert.Equal(MfwRuleStatus.None, Evaluate(pending, rules: [account]));
     }
 
     [Fact]

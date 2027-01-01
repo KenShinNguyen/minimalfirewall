@@ -90,6 +90,12 @@ public sealed class WindowsFirewallRuleCreationBackend : IFirewallRuleCreationBa
                 firewallRule.InterfaceTypes = "All";
             }
 
+            if (!string.IsNullOrWhiteSpace(definition.LocalUser))
+            {
+                // Never fall back to a rule for every account.
+                ((INetFwRule3)firewallRule).LocalUserAuthorizedList = definition.LocalUser;
+            }
+
             var receipt = importing ? WindowsFirewallRuleQueryBackend.CreateSnapshot(firewallRule) : null;
             if (TryReuseExistingRule(rulesCollection, firewallRule, !importing))
             {
@@ -111,7 +117,8 @@ public sealed class WindowsFirewallRuleCreationBackend : IFirewallRuleCreationBa
                 $"Create firewall rule failed. {FirewallRuleUpdateErrorMapper.DescribeHResult(ex.HResult)} Details: {ex.Message}",
                 ex);
         }
-        catch (InvalidOperationException ex)
+        // ArgumentException: Windows refused a value, such as an invalid account limit.
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or InvalidCastException)
         {
             return FirewallRuleCreationResult.Failure(
                 $"Create firewall rule failed: {ex.Message}",

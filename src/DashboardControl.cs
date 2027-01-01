@@ -463,7 +463,7 @@ namespace MinimalFirewall
             if (GetSelectedPendingConnection() is { } pending)
             {
                 // A wildcard for svchost only covers the services the user picks.
-                if (!ServicePickerDialog.ConfirmServices(FindForm(), pending, "allow by wildcard"))
+                if (!ServicePickerDialog.ConfirmServices(FindForm(), pending, "allow by wildcard", offerAccount: false))
                 {
                     return;
                 }

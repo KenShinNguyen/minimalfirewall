@@ -50,6 +50,10 @@ public sealed class DuplicateRuleCleanupTests
         Assert.False(DuplicateRuleCleanup.AreDuplicates(Rule(), Rule() with { LocalAppPackageId = "S-1-15-2-123" }));
 
     [Fact]
+    public void RulesForDifferentAccounts_AreNotDuplicates() =>
+        Assert.False(DuplicateRuleCleanup.AreDuplicates(Rule(), Rule() with { LocalUser = "D:(A;;CC;;;S-1-5-21-1-2-3-1001)" }));
+
+    [Fact]
     public void AreDuplicates_IgnoresCaseAndSurroundingSpaces()
     {
         Assert.True(DuplicateRuleCleanup.AreDuplicates(Rule(), Rule(name: " mfw - app - out ")));

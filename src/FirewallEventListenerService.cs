@@ -437,7 +437,14 @@ namespace MinimalFirewall
                     return;
                 }
 
+                // One more automatic Allow for the service would be ignored as well: only the user can decide.
+                bool serviceRuleIgnored = existingRuleStatus == MfwRuleStatus.ServiceAllowIgnored;
                 WildcardRule? wildcard = _wildcardRuleService.Match(appPath);
+                if (serviceRuleIgnored && wildcard?.Action.StartsWith("Allow", StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    wildcard = null;
+                }
+
                 if (wildcard != null)
                 {
                     if (await TryApplyWildcardMatchAsync(appPath, serviceName, wildcard))
@@ -448,7 +455,7 @@ namespace MinimalFirewall
 
                     // The rule does not exist, so the app stays blocked: show the connection.
                 }
-                else if (await CheckAutoAllowTrustedAsync(appPath, direction))
+                else if (!serviceRuleIgnored && await CheckAutoAllowTrustedAsync(appPath, direction))
                 {
                     ClearPendingNotification(appPath, direction);
                     return;
@@ -484,7 +491,8 @@ namespace MinimalFirewall
                     LocalPort = endpoints.LocalPort,
                     LocalAddress = endpoints.LocalAddress,
                     FilterId = filterId,
-                    LayerId = layerId
+                    LayerId = layerId,
+                    ServiceRuleIgnored = serviceRuleIgnored
                 };
 
                 PendingConnectionDetected?.Invoke(pendingVm);

@@ -60,8 +60,26 @@ namespace MinimalFirewall
         public static bool HostsSeveralServices(PendingConnectionViewModel pending) =>
             SplitServices(pending.ServiceName).Count > 1;
 
+        /// <summary>Entry of the service list that stands for every service acting for the signed-in account.</summary>
+        public const string AccountChoice = "My Windows account (services that act for me)";
+
         /// <summary>
-        /// Narrows the pending connection to the services the user picked and marks the choice as
+        /// What the user can decide for; empty when there is nothing to choose. The account is only
+        /// offered when Windows ignored a rule for the service name.
+        /// </summary>
+        public static IReadOnlyList<string> Choices(PendingConnectionViewModel pending, bool offerAccount = true)
+        {
+            string[] services = [.. SplitServices(pending.ServiceName).Order(StringComparer.OrdinalIgnoreCase)];
+            if (offerAccount && pending.ServiceRuleIgnored)
+            {
+                return [AccountChoice, .. services];
+            }
+
+            return services.Length > 1 ? services : [];
+        }
+
+        /// <summary>
+        /// Narrows the pending connection to what the user picked and marks the choice as
         /// made. An empty choice leaves it unchanged and returns false.
         /// </summary>
         public static bool ApplyChoice(PendingConnectionViewModel pending, IReadOnlyCollection<string> chosen)
@@ -72,8 +90,14 @@ namespace MinimalFirewall
                 return false;
             }
 
-            pending.ServiceName = string.Join(", ", chosen);
-            pending.ServicesConfirmed = true;
+            string[] services = [.. chosen.Where(choice => choice != AccountChoice)];
+            pending.AccountChosen = services.Length < chosen.Count;
+            pending.ServicesConfirmed = services.Length > 0;
+            if (pending.ServicesConfirmed)
+            {
+                pending.ServiceName = string.Join(", ", services);
+            }
+
             return true;
         }
 

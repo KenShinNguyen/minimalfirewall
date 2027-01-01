@@ -9,7 +9,7 @@ using System;
 
 namespace MinimalFirewall
 {
-    public enum MfwRuleStatus { None, MfwAllow, MfwBlock }
+    public enum MfwRuleStatus { None, MfwAllow, MfwBlock, ServiceAllowIgnored }
 
     public class FirewallDataService(WildcardRuleService wildcardRuleService, UwpService uwpService, RuleTimestampService ruleTimestampService, IFirewallRuleQueryBackend ruleQueryBackend)
     {
@@ -235,6 +235,7 @@ namespace MinimalFirewall
                     .Where(r => r.IsEnabled)
                     .GroupBy(r => (r.Grouping, r.ApplicationName, r.ServiceName, r.Protocol,
                         PackageId: r.LocalAppPackageId?.ToUpperInvariant() ?? string.Empty,
+                        LocalUser: r.LocalUser ?? string.Empty,
                         LegacyPackage: FirewallPackageScope.LegacyIdentity(r.Description),
                         Temporary: TemporaryGrantGuard.IsReserved(r) ? r.Name : string.Empty))
                     .ToList();
@@ -520,6 +521,7 @@ namespace MinimalFirewall
                 Name = string.IsNullOrEmpty(rule.Name) ? "Unnamed Rule" : rule.Name,
                 Description = rawDescription,
                 LocalAppPackageId = rule.LocalAppPackageId,
+                LocalUser = rule.LocalUser,
                 IsEnabled = rule.IsEnabled,
                 Status = rule.IsAllow ? "Allow" : "Block",
                 Direction = (Directions)rule.Direction,

@@ -69,6 +69,35 @@ public sealed class RealWindowsFirewallTests
     }
 
     [Fact]
+    public void AccountLimit_IsStoredByWindowsAndNeverDropped()
+    {
+        RequireOptIn();
+        string name = $"MFW - Real firewall test - {Guid.NewGuid():N}";
+        string account = SignedInUser.GetFirewallCondition();
+        var definition = new FirewallRuleCreationDefinition(
+            name, "account", true, MFWConstants.MainRuleGroup, 6,
+            FirewallRuleCreationAction.Allow, FirewallRuleCreationDirection.Outgoing, "",
+            @"C:\MinimalFirewall-test\does-not-exist.exe", "*", "80,443", "*", "*", "", FirewallRuleCreationProfile.All, "All", account);
+        try
+        {
+            var created = _creation.CreateImportRule(definition);
+            Assert.True(created.Succeeded, created.Error);
+            Assert.True(_creation.CreateRule(definition).Succeeded);
+
+            var stored = Assert.Single(Rules(), rule => rule.Name == name);
+            Assert.Equal(account, stored.LocalUser);
+            Assert.Equal(created.AppliedRule, stored);
+
+            Assert.False(_creation.CreateRule(definition with { Description = "invalid account", LocalUser = "not an account" }).Succeeded);
+            Assert.Single(Rules(), rule => rule.Name == name);
+        }
+        finally
+        {
+            _lifecycle.DeleteByName([name]);
+        }
+    }
+
+    [Fact]
     public void Replacement_SwapsTheRuleAndKeepsTheOriginalWhenWindowsRefusesTheNewOne()
     {
         RequireOptIn();

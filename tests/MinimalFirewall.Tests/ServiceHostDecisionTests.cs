@@ -24,6 +24,102 @@ public sealed class ServiceHostDecisionTests
         Assert.True(string.IsNullOrEmpty(rule.ServiceName));
     }
 
+    private const string Account = "D:(A;;CC;;;S-1-5-21-1-2-3-1001)";
+
+    private static PendingConnectionViewModel ForAccount(string services = "BITS, UsoSvc")
+    {
+        var pending = Pending(services);
+        pending.ServiceRuleIgnored = true;
+        Assert.True(SharedServiceHost.ApplyChoice(pending, [SharedServiceHost.AccountChoice]));
+        return pending;
+    }
+
+    [Fact]
+    public void AccountAllow_IsLimitedToTheAccountAndStopsAsking()
+    {
+        using var scope = new Scope();
+        scope.Actions.ProcessPendingConnection(ForAccount(), "Allow");
+
+        var rule = Assert.Single(scope.Backend.Rules);
+        Assert.Equal(Account, rule.LocalUser);
+        Assert.Equal(Svchost, rule.ApplicationName);
+        Assert.Equal("80,443", rule.RemotePorts);
+        Assert.Equal(6, rule.Protocol);
+        Assert.Equal((int)Directions.Outgoing, rule.Direction);
+        Assert.True(rule.IsAllow);
+        Assert.Empty(rule.ServiceName);
+    }
+
+    [Fact]
+    public void AccountDecision_ReplacesThePreviousOneOfThatAccountOnly()
+    {
+        using var scope = new Scope();
+        scope.Actions.ProcessPendingConnection(ForAccount(), "Block");
+        var blocked = Assert.Single(scope.Backend.Rules);
+        var other = blocked with { LocalUser = "D:(A;;CC;;;S-1-5-21-1-2-3-1002)" };
+        scope.Backend.Seed(other);
+
+        scope.Actions.ProcessPendingConnection(ForAccount(), "Allow");
+
+        Assert.Equal(2, scope.Backend.Rules.Count);
+        Assert.Contains(other, scope.Backend.Rules);
+        Assert.Contains(blocked with { IsAllow = true }, scope.Backend.Rules);
+    }
+
+    [Fact]
+    public void AccountTemporaryAllow_ExpiresAndKeepsTheLimits()
+    {
+        using var scope = new Scope();
+        scope.Actions.ProcessPendingConnection(ForAccount(), "TemporaryAllow", TimeSpan.FromMinutes(5));
+
+        var rule = Assert.Single(scope.Backend.Rules);
+        Assert.Equal(Account, rule.LocalUser);
+        Assert.Equal("80,443", rule.RemotePorts);
+        Assert.True(TemporaryGrantExpiryDefinition.IsOwnedRule(rule));
+        Assert.True(scope.Actions.TemporaryRuleStore.IsTracked(rule.Name));
+    }
+
+    [Fact]
+    public void AccountAllow_WithoutAKnownAccountOrPort_CreatesNothing()
+    {
+        using var scope = new Scope();
+        var pending = ForAccount();
+        pending.RemotePort = "";
+        Assert.Throws<InvalidOperationException>(() => scope.Actions.ProcessPendingConnection(pending, "Allow"));
+
+        scope.Actions.GetAccountCondition = () => throw new InvalidOperationException("No account.");
+        Assert.Throws<InvalidOperationException>(() => scope.Actions.ProcessPendingConnection(ForAccount(), "Allow"));
+        Assert.Empty(scope.Backend.Rules);
+    }
+
+    [Theory]
+    [InlineData("S-1-5-21-1-2-3-1001", true)]
+    [InlineData("S-1-12-1-1-2-3-4", true)]
+    [InlineData("S-1-5-18", false)]
+    [InlineData("S-1-5-20", false)]
+    [InlineData(null, false)]
+    public void OnlyRealUserAccounts_MayLimitARule(string? sid, bool expected) => Assert.Equal(expected, SignedInUser.IsUserAccount(sid));
+
+    [Fact]
+    public void AccountLimit_SurvivesReadingAndCreatingTheRuleAgain()
+    {
+        using var scope = new Scope();
+        scope.Actions.ProcessPendingConnection(ForAccount(), "Allow");
+        var rule = Assert.Single(scope.Backend.Rules);
+
+        var model = FirewallDataService.CreateAdvancedRuleViewModel(rule);
+        Assert.Equal(Account, FirewallRuleCreationMapper.FromViewModel(model, "All", "").LocalUser);
+        Assert.Equal(Account, ApplicationRuleReplacementService.ToCreationDefinition(rule).LocalUser);
+
+        // The rule editor does not know the limit.
+        model.LocalUser = "";
+        model.Description = "Edited";
+        new VerifiedRuleReplacement(scope.Backend, scope.Backend, scope.Backend).Apply([rule], model);
+        var edited = Assert.Single(scope.Backend.Rules);
+        Assert.Equal("Edited", edited.Description);
+        Assert.Equal(Account, edited.LocalUser);
+    }
+
     [Fact]
     public void UnknownService_IncomingAllow_LimitsTheLocalPort()
     {
@@ -225,6 +321,7 @@ public sealed class ServiceHostDecisionTests
                 Backend, Backend, Backend, Backend, Backend)
             {
                 ArmTemporaryExpiry = (_, _, write) => write(),
+                GetAccountCondition = () => Account,
                 TemporaryRuleStore = new TemporaryRuleManager(Path.Combine(_directory, "temporary_rules.json"))
             };
             Tasks = new BackgroundFirewallTaskService(Actions, new UserActivityLogger(), _wildcards, _data);

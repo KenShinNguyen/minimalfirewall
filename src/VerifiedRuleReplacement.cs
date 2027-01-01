@@ -57,6 +57,9 @@ internal sealed class VerifiedRuleReplacement(IFirewallRuleQueryBackend query, I
 
     internal void Apply(IReadOnlyList<FirewallRuleSnapshot> originals, AdvancedRuleViewModel updated)
     {
+        // The editor does not show the account limit. Keep it instead of opening the rule to everyone.
+        if (string.IsNullOrEmpty(updated.LocalUser))
+            updated.LocalUser = originals.Select(rule => rule.LocalUser).FirstOrDefault(user => !string.IsNullOrEmpty(user)) ?? string.Empty;
         var plan = Plan(updated);
         var before = Read();
         var receipts = new HashSet<FirewallRuleSnapshot>();

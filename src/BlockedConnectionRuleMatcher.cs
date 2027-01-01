@@ -70,6 +70,12 @@ namespace MinimalFirewall
             HashSet<string>? eventServices = GetEventServices(pending.ServiceName);
 
             bool foundAllow = false;
+            bool foundServiceAllow = false;
+            bool? accountBlocks = null;
+
+            // Event 5157 names neither the service nor the account that connected from a service host.
+            bool accountMatters = eventDirection == Directions.Outgoing && eventProtocol is (6 or 17) &&
+                                  SharedServiceHost.IsServiceHost(eventApp);
             int? activeProfiles = null;
 
             foreach (AdvancedRuleViewModel? rule in rules)
@@ -97,7 +103,14 @@ namespace MinimalFirewall
                     }
                 }
 
-                if (rule.Status.Equals("Block", StringComparison.OrdinalIgnoreCase))
+                bool isBlock = rule.Status.Equals("Block", StringComparison.OrdinalIgnoreCase);
+                if (accountMatters && !string.IsNullOrWhiteSpace(rule.LocalUser))
+                {
+                    accountBlocks = isBlock || accountBlocks == true;
+                    continue;
+                }
+
+                if (isBlock)
                 {
                     // A matching block rule wins: the connection is blocked by it anyway.
                     return MfwRuleStatus.MfwBlock;
@@ -105,11 +118,32 @@ namespace MinimalFirewall
 
                 if (rule.Status.Equals("Allow", StringComparison.OrdinalIgnoreCase))
                 {
-                    foundAllow = true;
+                    // Windows blocked the connection although this rule names its service. That happens
+                    // when the service acts for a user account: the rule then does not apply.
+                    if (accountMatters && !string.IsNullOrWhiteSpace(rule.ServiceName) && rule.ServiceName != "*")
+                    {
+                        foundServiceAllow = true;
+                    }
+                    else
+                    {
+                        foundAllow = true;
+                    }
                 }
             }
 
-            return foundAllow ? MfwRuleStatus.MfwAllow : MfwRuleStatus.None;
+            if (foundAllow)
+            {
+                return MfwRuleStatus.MfwAllow;
+            }
+
+            // Without a rule for the service, the connection may not be the account's: ask.
+            return !foundServiceAllow ? MfwRuleStatus.None
+                : accountBlocks switch
+                {
+                    true => MfwRuleStatus.MfwBlock,
+                    false => MfwRuleStatus.MfwAllow,
+                    null => MfwRuleStatus.ServiceAllowIgnored
+                };
         }
 
         internal static HashSet<string>? GetEventServices(string? serviceNames)

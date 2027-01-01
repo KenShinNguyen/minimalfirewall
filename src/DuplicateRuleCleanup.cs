@@ -44,6 +44,7 @@ public static class DuplicateRuleCleanup
                     ApplicationRuleReplacementService.NormalizeRulePath(right.ApplicationName)) &&
                Same(left.ServiceName, right.ServiceName) &&
                Same(left.LocalAppPackageId, right.LocalAppPackageId) &&
+               Same(left.LocalUser, right.LocalUser) &&
                left.Protocol == right.Protocol &&
                Same(left.LocalPorts, right.LocalPorts) &&
                Same(left.RemotePorts, right.RemotePorts) &&
