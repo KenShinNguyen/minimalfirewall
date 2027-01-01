@@ -314,7 +314,7 @@ public sealed class FirewallRuleQueryBoundaryTests
             BindingFlags.Instance | BindingFlags.NonPublic)
             ?? throw new InvalidOperationException("FindAndQueueDeleteForGeneralBlockRule was not found.");
 
-        method.Invoke(service, [appPath]);
+        method.Invoke(service, BindingFlags.DoNotWrapExceptions, null, [appPath], null);
     }
 
     private static FirewallActionsService CreateService(
