@@ -46,6 +46,8 @@ namespace MinimalFirewall
 
         private readonly PublisherWhitelistService _whitelistService = whitelistService;
         // Test seam: unit tests never register an operating-system task.
+        internal Func<string> GetAccountCondition { get; set; } = SignedInUser.GetFirewallCondition;
+
         internal Action<Guid, DateTime, Action> ArmTemporaryExpiry { get; set; } =
             WindowsTemporaryRuleExpiryBackend.ArmAndWrite;
 
@@ -1554,6 +1556,16 @@ namespace MinimalFirewall
                 return;
             }
 
+            if (createsRule && pending.AccountChosen)
+            {
+                eventListenerService.SnoozeNotificationsForApp(pending.AppPath, shortSnoozeDuration);
+                CreateServiceAccountRule(pending, decision, duration);
+                if (!pending.ServicesConfirmed)
+                {
+                    return;
+                }
+            }
+
             if (createsRule && !string.IsNullOrEmpty(pending.ServiceName) &&
                 SharedServiceHost.ServicesForDecision(pending).Count == 0)
             {
@@ -1592,6 +1604,72 @@ namespace MinimalFirewall
                     activityLogger.LogDebug($"Ignored Connection for {ignoreDuration}: {pending.Direction} for {pending.AppPath}");
                     break;
             }
+        }
+
+        /// <summary>
+        /// For services that act for the signed-in account. Windows checks their connections against
+        /// that account and ignores rules for the service name, so the rule names the account.
+        /// </summary>
+        private void CreateServiceAccountRule(PendingConnectionViewModel pending, string decision, TimeSpan duration)
+        {
+            int protocol = int.TryParse(pending.Protocol, out int parsedProtocol) ? parsedProtocol : ProtocolTypes.Any.Value;
+            if (!SharedServiceHost.IsServiceHost(pending.AppPath) || pending.Direction != nameof(Directions.Outgoing) ||
+                protocol is not (6 or 17) || string.IsNullOrWhiteSpace(pending.RemotePort))
+            {
+                throw new InvalidOperationException($"'{decision}' was not applied: an account rule needs an outgoing TCP or UDP connection of svchost.exe.");
+            }
+
+            bool block = decision == "Block";
+            string account = GetAccountCondition();
+            string ports = protocol == 6 && pending.RemotePort is ("80" or "443") ? "80,443" : pending.RemotePort;
+            string protocolName = protocol == 6 ? "TCP" : "UDP";
+
+            var rule = new AdvancedRuleViewModel
+            {
+                Name = $"MFW - svchost for my account - Out - {protocolName} {ports.Replace(",", "+")}",
+                Description = "Covers Windows services only while they act for one Windows account.",
+                IsEnabled = true,
+                Grouping = MFWConstants.MainRuleGroup,
+                Status = block ? "Block" : "Allow",
+                Direction = Directions.Outgoing,
+                Protocol = protocol,
+                ApplicationName = pending.AppPath,
+                LocalUser = account,
+                LocalPorts = "*",
+                RemotePorts = ports,
+                LocalAddresses = "*",
+                RemoteAddresses = RemoteAddressesForDecision(decision),
+                Profiles = "All",
+                Type = RuleType.Advanced,
+                InterfaceTypes = "All"
+            };
+
+            if (decision == "TemporaryAllow")
+            {
+                GrantTemporaryRules(duration, [($"{TemporaryRulePrefix}svchost for my account - Out - {protocolName}", (name, description) =>
+                {
+                    (rule.Name, rule.Description) = (name, description);
+                    CreateSingleAdvancedRule(rule, "All", "");
+                })]);
+            }
+            else
+            {
+                // A decision replaces the previous one; a Block left behind would win over the Allow.
+                var previous = GetAllRuleSnapshots().Where(existing => existing.Name == rule.Name && existing.LocalUser == account &&
+                    existing.Grouping == rule.Grouping && existing.IsAllow == block).ToList();
+                CreateSingleAdvancedRule(rule, "All", "");
+                if (previous.Count > 0)
+                {
+                    var deletion = _ruleLifecycleBackend.DeleteExactRules(previous);
+                    if (!deletion.Succeeded)
+                    {
+                        LogLifecycleFailure(deletion, "Could not remove the previous account rule.");
+                        throw new InvalidOperationException($"The previous rule '{rule.Name}' could not be removed. {deletion.Error}", deletion.Exception);
+                    }
+                }
+            }
+
+            activityLogger.LogChange("Service Account Rule Created", $"{decision} for svchost.exe acting for the signed-in account, {protocolName} {ports}.");
         }
 
         /// <summary>
@@ -2024,6 +2102,7 @@ namespace MinimalFirewall
                         Profiles = vm.Profiles,
                         Type = vm.Type,
                         LocalAppPackageId = vm.LocalAppPackageId,
+                        LocalUser = vm.LocalUser,
                         Direction = direction,
                         Protocol = protocol,
                         InterfaceTypes = vm.InterfaceTypes,
@@ -2544,6 +2623,7 @@ namespace MinimalFirewall
                 Grouping = rule.Grouping,
                 Type = rule.Type,
                 LocalAppPackageId = rule.LocalAppPackageId,
+                LocalUser = rule.LocalUser,
                 WildcardDefinition = rule.WildcardDefinition is null
                     ? null
                     : CloneWildcardRuleForExport(rule.WildcardDefinition),

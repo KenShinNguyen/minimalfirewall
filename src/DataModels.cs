@@ -121,6 +121,9 @@ public class AdvancedRuleViewModel
     /// <summary>App package (AppContainer) SID the rule is limited to; preserved in backup so it cannot be mistaken for an unscoped rule.</summary>
     public string LocalAppPackageId { get; set; } = string.Empty;
 
+    /// <summary>Windows accounts (SDDL) the rule is limited to; empty for every account. Preserved in backups so the rule is not restored wider.</summary>
+    public string LocalUser { get; set; } = string.Empty;
+
     // Checks if all firewall-relevant properties match (Case-Insensitive for strings)
     public bool HasSameSettings(AdvancedRuleViewModel? other)
     {
@@ -138,6 +141,7 @@ public class AdvancedRuleViewModel
                Direction == other.Direction &&
                Protocol == other.Protocol &&
                Eq(LocalAppPackageId, other.LocalAppPackageId) &&
+               Eq(LocalUser, other.LocalUser) &&
                Eq(ApplicationName, other.ApplicationName) &&
                Eq(ServiceName, other.ServiceName) &&
                Eq(LocalPorts, other.LocalPorts) &&
@@ -207,6 +211,16 @@ public class PendingConnectionViewModel
     /// Without it, rules are never created for a host that runs several services.
     /// </summary>
     public bool ServicesConfirmed { get; set; }
+
+    /// <summary>
+    /// Windows blocked this connection although a rule allows one of its services: the service acts
+    /// for a user account, and Windows then ignores rules for the service name.
+    /// </summary>
+    public bool ServiceRuleIgnored { get; set; }
+
+    /// <summary>The user chose to decide for the services that act for the signed-in Windows account.</summary>
+    public bool AccountChosen { get; set; }
+
     public string Protocol { get; set; } = string.Empty;
 
     // Friendly name for the IANA protocol number reported by Event 5157.

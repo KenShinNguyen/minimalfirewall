@@ -156,6 +156,7 @@ For dark theme, Minimal Firewall uses a modified version of [Dark-Mode-Forms](ht
 2. If connected, a missing DHCP lease (often only a 169.254.x.x IPv4 address on an IPv4 LAN) points to DHCP, not DNS. With a valid lease and gateway, `nslookup example.com` checks DNS separately. If web access works but the icon still says “No Internet”, check the NCSI probe or deployment policy rather than opening all traffic.
 3. For local recovery, the tray menu has **Disable Lockdown**. **Block All Traffic** is a separate, explicit block: it can still block connections after Lockdown is disabled. Do not remove unrelated rules or reset Windows Firewall. Managed policy may require the network administrator.
 4. Do not allow every service hosted by `svchost.exe`. The maintained prerequisites are scoped to named services and protocols; mDNS and LLMNR are for local discovery, not general Internet connectivity. An explicit block can override an allow. Use the activity log to identify the blocked service/protocol before adding an exception.
+5. Some services, such as BITS or the Microsoft account services that OneDrive needs, connect on behalf of the signed-in account. Windows then ignores rules for the service name, and the connection stays blocked. Minimal Firewall shows it as “Blocked although a rule allows the service”. Choose **My Windows account** in the service list to create a rule for `svchost.exe` that is limited to your account and that port.
 
 ## Contributing
 

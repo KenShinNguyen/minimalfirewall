@@ -47,6 +47,25 @@ public sealed class SharedServiceHostTests
     }
 
     [Fact]
+    public void IgnoredServiceRule_OffersTheAccountEvenForOneService()
+    {
+        var pending = new PendingConnectionViewModel { ServiceName = "BITS", ServiceRuleIgnored = true };
+
+        Assert.Equal(new[] { SharedServiceHost.AccountChoice, "BITS" }, SharedServiceHost.Choices(pending));
+        Assert.Empty(SharedServiceHost.Choices(pending, offerAccount: false));
+        Assert.True(SharedServiceHost.ApplyChoice(pending, new[] { SharedServiceHost.AccountChoice }));
+        Assert.True(pending.AccountChosen);
+        Assert.False(pending.ServicesConfirmed);
+        Assert.Equal("BITS", pending.ServiceName);
+
+        // A later choice replaces it.
+        Assert.True(SharedServiceHost.ApplyChoice(pending, new[] { "BITS" }));
+        Assert.False(pending.AccountChosen);
+        Assert.True(pending.ServicesConfirmed);
+        Assert.Empty(SharedServiceHost.Choices(new PendingConnectionViewModel { ServiceName = "BITS" }));
+    }
+
+    [Fact]
     public void SingleServiceHost_NeedsNoChoice()
     {
         var pending = new PendingConnectionViewModel { ServiceName = "Dnscache" };

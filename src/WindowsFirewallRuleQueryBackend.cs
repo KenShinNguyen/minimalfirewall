@@ -253,7 +253,8 @@ public sealed class WindowsFirewallRuleQueryBackend : IFirewallRuleQueryBackend
             rule.Grouping ?? string.Empty,
             rule.InterfaceTypes ?? string.Empty,
             rule.IcmpTypesAndCodes ?? string.Empty,
-            rule is INetFwRule3 r3 ? r3.LocalAppPackageId ?? string.Empty : string.Empty);
+            (rule as INetFwRule3)?.LocalAppPackageId ?? string.Empty,
+            (rule as INetFwRule3)?.LocalUserAuthorizedList ?? string.Empty);
 
     private static FirewallRuleQueryResult<T> Execute<T>(
         string operationName,

@@ -345,7 +345,8 @@ public sealed class ApplicationRuleReplacementService
             snapshot.RemoteAddresses,
             snapshot.IcmpTypesAndCodes,
             ToCreationProfile(snapshot.Profiles),
-            string.IsNullOrWhiteSpace(snapshot.InterfaceTypes) ? "All" : snapshot.InterfaceTypes);
+            string.IsNullOrWhiteSpace(snapshot.InterfaceTypes) ? "All" : snapshot.InterfaceTypes,
+            snapshot.LocalUser);
 
     internal static FirewallRuleCreationProfile ToCreationProfile(int profiles)
     {

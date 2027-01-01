@@ -236,7 +236,8 @@ public sealed class InMemoryFirewallBackend :
             FirewallRuleCreationMapper.MapProfileMask(definition.Profiles),
             definition.Grouping,
             definition.InterfaceTypes,
-            definition.IcmpTypesAndCodes));
+            definition.IcmpTypesAndCodes,
+            LocalUser: definition.LocalUser));
 
         return FirewallRuleCreationResult.Success();
     }

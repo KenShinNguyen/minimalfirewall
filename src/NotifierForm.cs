@@ -129,7 +129,9 @@ namespace MinimalFirewall
             // Connection alerts only exist in lockdown, where the tray icon blinks while one is pending.
             trayHintLabel.Text = "Genuine alerts make the Minimal Firewall tray icon blink.";
             trayHintLabel.Visible = true;
-            infoLabel.Text = $"Blocked a {pending.Direction} connection for:";
+            infoLabel.Text = pending.ServiceRuleIgnored
+                ? "Blocked although a rule allows the service:"
+                : $"Blocked a {pending.Direction} connection for:";
             appNameLabel.Text = appName;
             var details = BuildConnectionDetails(pending);
             string? Take(string label)
@@ -425,8 +427,8 @@ namespace MinimalFirewall
         }
 
         /// <summary>For a shared svchost, asks which services the decision is for; false = stay open.</summary>
-        private bool ConfirmServices(string decisionText) =>
-            PendingConnection == null || ServicePickerDialog.ConfirmServices(this, PendingConnection, decisionText);
+        private bool ConfirmServices(string decisionText, bool offerAccount = true) =>
+            PendingConnection == null || ServicePickerDialog.ConfirmServices(this, PendingConnection, decisionText, offerAccount);
 
         private void SetTemporaryAllow(TimeSpan duration)
         {
@@ -505,7 +507,7 @@ namespace MinimalFirewall
         private void CreateWildcardButton_Click(object sender, EventArgs e)
         {
             // A wildcard for svchost only covers the services the user picks.
-            if (!ConfirmServices("allow by wildcard"))
+            if (!ConfirmServices("allow by wildcard", offerAccount: false))
             {
                 return;
             }
