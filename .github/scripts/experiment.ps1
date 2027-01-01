@@ -1,5 +1,14 @@
 "OS $([Environment]::OSVersion.Version)"
-function Show($l) { "$l :"; Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object { $_.DisplayName -like 'MFW*' } | ForEach-Object { $s=$_|Get-NetFirewallSecurityFilter; $p=$_|Get-NetFirewallPortFilter; $a=$_|Get-NetFirewallApplicationFilter; "   $($_.DisplayName) | $($_.Enabled) $($_.Direction) $($_.Action) $($_.Profile) | $($_.Group) | $($a.Program) $($p.Protocol) $($p.RemotePort -join '+') | user-limited: $($s.LocalUser -like 'D:(A;;CC;;;S-1-5-21-*')" } }
+function Show($l) {
+    "== $l"
+    foreach ($r in Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object { $_.DisplayName -like 'MFW*' }) {
+        $limited = ($r | Get-NetFirewallSecurityFilter).LocalUser -match 'S-1-5-21-'
+        $p = $r | Get-NetFirewallPortFilter
+        $a = $r | Get-NetFirewallApplicationFilter
+        $ports = $p.RemotePort -join '+'
+        "   $($r.DisplayName) | $($r.Enabled) $($r.Direction) $($r.Action) $($r.Profile) | $($r.Group) | $($a.Program) $($p.Protocol) $ports | limited=$limited"
+    }
+}
 $a = "$PSScriptRoot\apply.ps1"
 & $a -Undo; Show 'wide rule'
 & $a; Show 'after apply'
